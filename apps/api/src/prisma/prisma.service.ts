@@ -6,6 +6,19 @@ export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
+  constructor() {
+    const dbUrl =
+      process.env.DATABASE_URL ||
+      "REDACTED";
+    super({
+      datasources: {
+        db: {
+          url: dbUrl,
+        },
+      },
+    });
+  }
+
   async onModuleInit() {
     await this.$connect();
   }
