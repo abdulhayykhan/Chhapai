@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { PrintJobDto } from "../types";
 import { adminApi } from "../lib/api";
+import { formatTokenLabel } from "../lib/tokenLabel";
 import {
   CheckCircle2,
   XCircle,
@@ -10,7 +11,6 @@ import {
   DollarSign,
   FileText,
   Clock,
-  User,
   Phone,
   Eye,
   History,
@@ -45,7 +45,6 @@ export const JobDetailPane: React.FC<Props> = ({
   const [loadingPdf, setLoadingPdf] = useState(false);
   const [overridePrice, setOverridePrice] = useState<string>("");
   const [markPaidOnApprove, setMarkPaidOnApprove] = useState(false);
-  const [isSavingPrice, setIsSavingPrice] = useState(false);
 
   // Load PDF when job changes
   useEffect(() => {
@@ -101,23 +100,9 @@ export const JobDetailPane: React.FC<Props> = ({
     "PRICE_CALCULATED",
   ].includes(job.status);
   const isApproved = job.status === "APPROVED";
-  const isPrinting = job.status === "PRINTING";
-  const isCompleted = job.status === "COMPLETED";
   const isFailed = job.status === "FAILED";
   const isPaid = job.paymentStatus === "PAID";
 
-  const handleSavePrice = async () => {
-    const parsed = parseInt(overridePrice, 10);
-    if (isNaN(parsed) || parsed < 0) return;
-    setIsSavingPrice(true);
-    try {
-      if (isPending) {
-        onApprove(job.id, { finalAmount: parsed, markPaid: markPaidOnApprove });
-      }
-    } finally {
-      setIsSavingPrice(false);
-    }
-  };
 
   const getStatusBadge = () => {
     switch (job.status) {
@@ -179,7 +164,7 @@ export const JobDetailPane: React.FC<Props> = ({
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-4">
             <span className="font-mono text-3xl font-black text-primary bg-primary/10 px-3.5 py-1.5 rounded-xl border border-primary/20 shadow-xs">
-              #{job.tokenLabel}
+              {formatTokenLabel(job.tokenLabel)}
             </span>
             <div>
               <div className="flex items-center gap-3">
@@ -442,7 +427,7 @@ export const JobDetailPane: React.FC<Props> = ({
         {pdfUrl && (
           <a
             href={pdfUrl}
-            download={`Chhapai-${job.tokenLabel}.pdf`}
+            download={`Chhapai-${formatTokenLabel(job.tokenLabel).slice(1)}.pdf`}
             className="ml-auto py-2 px-3 text-slate-500 hover:text-primary flex items-center gap-1 font-medium"
           >
             <Download className="w-3.5 h-3.5" />

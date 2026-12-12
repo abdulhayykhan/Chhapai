@@ -1,4 +1,4 @@
-import React from "react";
+import { ColorMode, JobStatus, PaperSize, PaymentStatus, Sides } from "@chhapai/shared";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { Header } from "../src/renderer/components/Header";
@@ -29,19 +29,19 @@ describe("Desktop UI Components (M5 Acceptance)", () => {
     tokenLabel: "101",
     tokenSeq: 101,
     publicToken: "nanoid-101",
-    status: "PENDING_APPROVAL",
+    status: JobStatus.PENDING_APPROVAL,
     customerName: "Zubair Shah",
     uploadId: "upload-101",
     copies: 2,
-    colorMode: "BW",
-    sides: "SINGLE",
-    paperSize: "A4",
+    colorMode: ColorMode.BW,
+    sides: Sides.SINGLE,
+    paperSize: PaperSize.A4,
     pagesPerCopy: 5,
     printedPages: 10,
     unitRate: 5,
     calculatedAmount: 50,
     finalAmount: 50,
-    paymentStatus: "UNPAID",
+    paymentStatus: PaymentStatus.UNPAID,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

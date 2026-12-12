@@ -19,6 +19,8 @@ interface Props {
     isRunning: boolean;
     isEmbedded: boolean;
     tunnelUrl: string | null;
+    mode?: "hosted" | "local-fallback" | "unconfigured";
+    configuredServerUrl?: string | null;
   } | null;
   onToggleSound: () => void;
   onOpenSettings: () => void;
@@ -88,15 +90,23 @@ export const Header: React.FC<Props> = ({
             {isConnected ? "Online" : "Offline"}
           </span>
 
-          {serverStatus?.isEmbedded && (
+          {serverStatus?.mode === "local-fallback" ? (
             <span
-              title="Shop PC par built-in API server chal raha hai"
+              title="Local fallback: embedded API sirf isi PC par chal raha hai, production hosted API nahi hai"
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-purple-50 text-purple-700 border border-purple-200"
             >
               <Radio className="w-3.5 h-3.5" />
-              Auto-Server: 3001
+              Local Fallback
             </span>
-          )}
+          ) : serverStatus?.mode === "hosted" ? (
+            <span
+              title={serverStatus.configuredServerUrl || "Hosted API"}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200"
+            >
+              <Radio className="w-3.5 h-3.5" />
+              Hosted API
+            </span>
+          ) : null}
 
           <span
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${

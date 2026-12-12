@@ -1,3 +1,4 @@
+import { ColorMode, JobStatus, PaperSize, PaymentStatus, Sides } from "@chhapai/shared";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { printWorker } from "../src/renderer/lib/printWorker";
 import { adminApi } from "../src/renderer/lib/api";
@@ -38,20 +39,20 @@ describe("PrintWorker Service (M6 - SumatraPDF & IPC Integration)", () => {
     tokenLabel: "047",
     tokenSeq: 47,
     publicToken: "nanoid-047",
-    status: "APPROVED",
+    status: JobStatus.APPROVED,
     customerName: "Asad Rauf",
     uploadId: "upload-047",
     copies: 3,
-    colorMode: "BW",
-    sides: "DOUBLE",
-    paperSize: "A4",
+    colorMode: ColorMode.BW,
+    sides: Sides.DOUBLE,
+    paperSize: PaperSize.A4,
     pageRange: "1-4",
     pagesPerCopy: 4,
     printedPages: 12,
     unitRate: 4,
     calculatedAmount: 48,
     finalAmount: 48,
-    paymentStatus: "PAID",
+    paymentStatus: PaymentStatus.PAID,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -75,11 +76,11 @@ describe("PrintWorker Service (M6 - SumatraPDF & IPC Integration)", () => {
   });
 
   it("claims job, downloads PDF, calls printPdf with correct option mapping, and marks COMPLETED", async () => {
-    const claimedJob: PrintJobDto = { ...mockApprovedJob, status: "PRINTING" };
+    const claimedJob: PrintJobDto = { ...mockApprovedJob, status: JobStatus.PRINTING };
     vi.mocked(adminApi.claimJob).mockResolvedValue(claimedJob);
     vi.mocked(adminApi.completeJob).mockResolvedValue({
       ...claimedJob,
-      status: "COMPLETED",
+      status: JobStatus.COMPLETED,
     });
 
     printWorker.enqueue("job-bw-1");
@@ -94,7 +95,7 @@ describe("PrintWorker Service (M6 - SumatraPDF & IPC Integration)", () => {
             pages: "1-4",
             duplex: true,
             monochrome: true,
-            paperSize: "A4",
+            paperSize: PaperSize.A4,
             printer: "HP LaserJet Pro",
           }),
         );
@@ -109,15 +110,15 @@ describe("PrintWorker Service (M6 - SumatraPDF & IPC Integration)", () => {
       ...mockApprovedJob,
       id: "job-color-1",
       tokenLabel: "048",
-      colorMode: "COLOR",
-      sides: "SINGLE",
+      colorMode: ColorMode.COLOR,
+      sides: Sides.SINGLE,
     };
-    const claimedColorJob: PrintJobDto = { ...colorJob, status: "PRINTING" };
+    const claimedColorJob: PrintJobDto = { ...colorJob, status: JobStatus.PRINTING };
 
     vi.mocked(adminApi.claimJob).mockResolvedValue(claimedColorJob);
     vi.mocked(adminApi.completeJob).mockResolvedValue({
       ...claimedColorJob,
-      status: "COMPLETED",
+      status: JobStatus.COMPLETED,
     });
 
     printWorker.enqueue("job-color-1");
@@ -144,15 +145,15 @@ describe("PrintWorker Service (M6 - SumatraPDF & IPC Integration)", () => {
     const colorJob: PrintJobDto = {
       ...mockApprovedJob,
       id: "job-no-printer",
-      colorMode: "COLOR",
+      colorMode: ColorMode.COLOR,
     };
     vi.mocked(adminApi.claimJob).mockResolvedValue({
       ...colorJob,
-      status: "PRINTING",
+      status: JobStatus.PRINTING,
     });
     vi.mocked(adminApi.failJob).mockResolvedValue({
       ...colorJob,
-      status: "FAILED",
+      status: JobStatus.FAILED,
     });
 
     printWorker.enqueue("job-no-printer");
@@ -193,7 +194,7 @@ describe("PrintWorker Service (M6 - SumatraPDF & IPC Integration)", () => {
     const claimedJob: PrintJobDto = {
       ...mockApprovedJob,
       id: "job-spool-err",
-      status: "PRINTING",
+      status: JobStatus.PRINTING,
     };
     vi.mocked(adminApi.claimJob).mockResolvedValue(claimedJob);
     (window as any).electronAPI.printPdf.mockResolvedValue({
@@ -202,7 +203,7 @@ describe("PrintWorker Service (M6 - SumatraPDF & IPC Integration)", () => {
     });
     vi.mocked(adminApi.failJob).mockResolvedValue({
       ...claimedJob,
-      status: "FAILED",
+      status: JobStatus.FAILED,
     });
 
     printWorker.enqueue("job-spool-err");
@@ -237,11 +238,11 @@ describe("PrintWorker Service (M6 - SumatraPDF & IPC Integration)", () => {
     ]);
     vi.mocked(adminApi.claimJob).mockResolvedValue({
       ...backlogJob1,
-      status: "PRINTING",
+      status: JobStatus.PRINTING,
     });
     vi.mocked(adminApi.completeJob).mockResolvedValue({
       ...backlogJob1,
-      status: "COMPLETED",
+      status: JobStatus.COMPLETED,
     });
 
     await printWorker.syncBacklog();

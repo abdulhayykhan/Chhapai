@@ -1,3 +1,5 @@
+import { formatTokenLabel } from "./tokenLabel";
+
 // Pleasant notification chime using HTML5 Web Audio API (Zero external assets needed)
 
 let audioCtx: AudioContext | null = null;
@@ -71,14 +73,14 @@ export function triggerDesktopAlert(
   // Native HTML5 notification
   if (typeof window !== "undefined" && "Notification" in window) {
     if (Notification.permission === "granted") {
-      new Notification(`Naya Print Job: ${tokenLabel}`, {
+      new Notification(`Naya Print Job: ${formatTokenLabel(tokenLabel)}`, {
         body: `${customerName} ne naya print job bheja hai.`,
         icon: "/favicon.ico",
       });
     } else if (Notification.permission !== "denied") {
       Notification.requestPermission().then((perm) => {
         if (perm === "granted") {
-          new Notification(`Naya Print Job: ${tokenLabel}`, {
+          new Notification(`Naya Print Job: ${formatTokenLabel(tokenLabel)}`, {
             body: `${customerName} ne naya print job bheja hai.`,
           });
         }

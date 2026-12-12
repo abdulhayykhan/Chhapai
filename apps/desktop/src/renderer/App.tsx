@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { PrintJobDto, Shop, AdminUser, QueueTab } from "./types";
 import { adminApi } from "./lib/api";
 import { adminSocket } from "./lib/socket";
@@ -25,6 +25,8 @@ export const App: React.FC = () => {
     isRunning: boolean;
     isEmbedded: boolean;
     tunnelUrl: string | null;
+    mode?: "hosted" | "local-fallback" | "unconfigured";
+    configuredServerUrl?: string | null;
   } | null>(null);
 
   // Queue state
@@ -38,11 +40,18 @@ export const App: React.FC = () => {
   const [showReport, setShowReport] = useState(false);
   const [showQr, setShowQr] = useState(false);
 
+  const refreshServerStatus = useCallback(() => {
+    if ((window as any).electronAPI?.getServerStatus) {
+      (window as any).electronAPI
+        .getServerStatus()
+        .then(setServerStatus)
+        .catch(() => {});
+    }
+  }, []);
+
   // 1. Initial auth check
   useEffect(() => {
-    if (window.electronAPI?.getServerStatus) {
-      window.electronAPI.getServerStatus().then(setServerStatus);
-    }
+    refreshServerStatus();
 
     storage.get<boolean>("sound_enabled").then((val) => {
       if (val !== null) setSoundEnabled(val);
@@ -53,6 +62,7 @@ export const App: React.FC = () => {
       .then(async (res) => {
         if (res.authenticated && res.user) {
           setCurrentUser(res.user);
+          refreshServerStatus();
           await loadShopAndJobs();
         }
       })
@@ -93,6 +103,16 @@ export const App: React.FC = () => {
       setIsConnected(connected);
     });
 
+    const unsubAuthFailure = adminSocket.onAuthFailure(() => {
+      // Session could not be refreshed; return to the login screen
+      // instead of reconnecting forever with a stale token.
+      setCurrentUser(null);
+      setShop(null);
+      setJobs([]);
+      setActiveJobId(null);
+      setIsConnected(false);
+    });
+
     const unsubReconnect = adminSocket.onReconnect(() => {
       loadShopAndJobs();
       printWorker.syncBacklog();
@@ -123,6 +143,7 @@ export const App: React.FC = () => {
 
     return () => {
       unsubConn();
+      unsubAuthFailure();
       unsubReconnect();
       unsubCreated();
       unsubUpdated();
@@ -135,6 +156,39 @@ export const App: React.FC = () => {
   const activeJob = useMemo(() => {
     return jobs.find((j) => j.id === activeJobId) || null;
   }, [jobs, activeJobId]);
+
+  // The jobs list does not include the audit timeline, so fetch the full
+  // detail (with events) whenever a job is selected or its status changes,
+  // and merge it into state.
+  const detailFetchedForRef = useRef<Map<string, string>>(new Map());
+  const activeJobUpdatedAt = activeJob?.updatedAt;
+  useEffect(() => {
+    if (!currentUser || !activeJobId || !activeJobUpdatedAt) return;
+    const fetchKey = `${activeJobId}:${activeJobUpdatedAt}`;
+    if (detailFetchedForRef.current.get(activeJobId) === fetchKey) return;
+    detailFetchedForRef.current.set(activeJobId, fetchKey);
+
+    let cancelled = false;
+    adminApi
+      .getJob(activeJobId)
+      .then((detail) => {
+        if (cancelled) return;
+        detailFetchedForRef.current.set(
+          detail.id,
+          `${detail.id}:${detail.updatedAt}`,
+        );
+        setJobs((prev) =>
+          prev.map((j) => (j.id === detail.id ? { ...j, ...detail } : j)),
+        );
+      })
+      .catch((err) => {
+        console.error("Failed to load job detail:", err);
+        detailFetchedForRef.current.delete(activeJobId);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser, activeJobId, activeJobUpdatedAt]);
 
   // Filtered jobs for keyboard navigation
   const visibleJobs = useMemo(() => {
@@ -293,8 +347,10 @@ export const App: React.FC = () => {
   };
 
   const handleLogout = async () => {
+    adminSocket.disconnect();
     await adminApi.logout();
     setCurrentUser(null);
+    setShop(null);
     setJobs([]);
     setActiveJobId(null);
   };
@@ -312,6 +368,7 @@ export const App: React.FC = () => {
       <LoginScreen
         onLoginSuccess={async (user) => {
           setCurrentUser(user);
+          refreshServerStatus();
           await loadShopAndJobs();
         }}
       />
@@ -400,6 +457,16 @@ export const App: React.FC = () => {
       {showSettings && (
         <SettingsModal
           shop={shop}
+          currentUserRole={currentUser.role}
+          onPasswordChanged={async () => {
+            // The API revoked all refresh tokens; log out locally too.
+            setShowSettings(false);
+            adminSocket.disconnect();
+            setCurrentUser(null);
+            setShop(null);
+            setJobs([]);
+            setActiveJobId(null);
+          }}
           onClose={() => setShowSettings(false)}
           onSave={(updated) => {
             setShop(updated);

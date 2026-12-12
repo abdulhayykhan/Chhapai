@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { PrintJobDto } from "../types";
 import { X, AlertTriangle } from "lucide-react";
+import { formatTokenLabel } from "../lib/tokenLabel";
 
 interface Props {
   job: PrintJobDto | null;
@@ -60,7 +61,7 @@ export const RejectModal: React.FC<Props> = ({ job, onClose, onConfirm }) => {
             <p className="text-sm text-slate-600 font-medium mb-1">
               Job{" "}
               <strong className="text-primary font-mono font-bold">
-                #{job.tokenLabel}
+                {formatTokenLabel(job.tokenLabel)}
               </strong>{" "}
               ({job.customerName}) ko reject karne ki wajah muntakhib karein:
             </p>

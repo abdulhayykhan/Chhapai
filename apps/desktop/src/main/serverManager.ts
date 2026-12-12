@@ -247,44 +247,11 @@ class ServerManager {
           err,
         );
       }
-    } else {
-      // Quick Tunnel mode for temporary public testing
-      try {
-        console.log(
-          "[ServerManager] Attempting Cloudflare Quick Tunnel on port 3001...",
-        );
-        this.tunnelProcess = spawn("cloudflared", [
-          "tunnel",
-          "--url",
-          `http://localhost:${this.port}`,
-          "--no-autoupdate",
-        ]);
-
-        this.tunnelProcess.stderr?.on("data", (chunk: Buffer) => {
-          const str = chunk.toString();
-          // Extract https://*.trycloudflare.com
-          const match = str.match(
-            /https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com/,
-          );
-          if (match && match[0]) {
-            this.tunnelUrl = match[0];
-            console.log(
-              `[ServerManager] 🌐 Public Tunnel URL ready: ${this.tunnelUrl}`,
-            );
-          }
-        });
-
-        this.tunnelProcess.on("error", () => {
-          // cloudflared not installed on machine, ignore gracefully
-          console.log(
-            "[ServerManager] cloudflared binary not found in PATH, running in local-only mode.",
-          );
-          this.tunnelProcess = null;
-        });
-      } catch {
-        // Ignore if cloudflared is not installed
-      }
     }
+    // No quick tunnel: the embedded API is a local/single-PC fallback only
+    // and must not expose itself publicly on its own. Production uses the
+    // hosted API; a tunnel is started only when the operator explicitly
+    // configured a named-tunnel token above.
   }
 
   public stop(): void {

@@ -18,7 +18,9 @@
     "dev:main": "esbuild src/main/index.ts --bundle --platform=node --target=node20 --external:electron --external:pdf-to-printer --outfile=dist/main/index.js && esbuild src/preload/index.ts --bundle --platform=node --target=node20 --external:electron --outfile=dist/preload/index.js",
     "start": "electron .",
     "package": "node ../../scripts/bundle-api.mjs && pnpm run build && electron-builder --win --publish never",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json"
   },
   "build": {
     "appId": "pk.chhapai.counter",

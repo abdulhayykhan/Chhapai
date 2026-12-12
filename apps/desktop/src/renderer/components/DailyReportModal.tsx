@@ -1,15 +1,12 @@
 import React, { useState, useEffect } from "react";
 import { DailyReportDto } from "../types";
 import { adminApi } from "../lib/api";
+import { formatTokenLabel } from "../lib/tokenLabel";
 import {
   X,
   Calendar,
   Download,
-  DollarSign,
   FileText,
-  CheckCircle2,
-  XCircle,
-  AlertCircle,
 } from "lucide-react";
 
 interface Props {
@@ -54,7 +51,7 @@ export const DailyReportModal: React.FC<Props> = ({ onClose }) => {
       "Time",
     ];
     const rows = report.jobs.map((j) => [
-      `"#${j.tokenLabel}"`,
+      `"${formatTokenLabel(j.tokenLabel)}"`,
       `"${j.customerName.replace(/"/g, '""')}"`,
       j.status,
       j.paymentStatus,
@@ -230,7 +227,7 @@ export const DailyReportModal: React.FC<Props> = ({ onClose }) => {
                             className="hover:bg-slate-50/80 transition-colors"
                           >
                             <td className="py-2.5 px-3 font-mono font-bold text-primary">
-                              #{j.tokenLabel}
+                              {formatTokenLabel(j.tokenLabel)}
                             </td>
                             <td className="py-2.5 px-3 font-semibold text-slate-900">
                               {j.customerName}

@@ -8,6 +8,8 @@ import {
   safeStorage,
   shell,
   net,
+  session,
+  IpcMainInvokeEvent,
 } from "electron";
 import path from "path";
 import fs from "fs";
@@ -17,6 +19,18 @@ import {
   getPrinters as getSystemPrinters,
 } from "pdf-to-printer";
 import { serverManager } from "./serverManager";
+import {
+  MAX_BINARY_RESPONSE_BYTES,
+  MAX_JSON_RESPONSE_BYTES,
+  isLoopbackApiUrl,
+  normalizeApiServerUrl,
+  validateApiFetchRequest,
+  validateBoolean,
+  validateExternalUrl,
+  validatePrintParams,
+  validateStoreKey,
+  validateStoreValue,
+} from "../shared/validation";
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -37,12 +51,20 @@ if (!gotTheLock) {
   });
 
   app.whenReady().then(async () => {
-    // Start embedded API and tunnel if not already running
-    await serverManager.start();
+    setupSessionHardening();
+    setupIpcHandlers();
+
+    // Production architecture: the desktop app is a counter client for a
+    // configurable hosted API. The embedded API is only a local/single-PC
+    // fallback, so it is started only when the configured server URL is a
+    // loopback address. It additionally requires DATABASE_URL to be set.
+    const configured = getConfiguredServerUrl();
+    if (configured && isLoopbackApiUrl(configured)) {
+      await serverManager.start();
+    }
 
     createWindow();
     createTray();
-    setupIpcHandlers();
 
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -65,8 +87,12 @@ function createWindow() {
       preload: path.join(__dirname, "../preload/index.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
-      webSecurity: false,
+      // The preload only uses contextBridge/ipcRenderer, so the renderer
+      // can run sandboxed with web security on. API traffic goes through
+      // the validated api:fetch IPC instead of direct renderer fetches.
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
       backgroundThrottling: false,
     },
   });
@@ -79,10 +105,21 @@ function createWindow() {
     mainWindow.loadFile(indexPath);
   }
 
-  // Handle external links safely
+  // The renderer must never navigate away from the bundled UI (or the dev
+  // server in development). External links go to the system browser.
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    const devUrl = process.env.VITE_DEV_SERVER_URL;
+    const allowed =
+      url.startsWith("file://") || (devUrl ? url.startsWith(devUrl) : false);
+    if (!allowed) {
+      event.preventDefault();
+    }
+  });
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("http:") || url.startsWith("https:")) {
-      shell.openExternal(url);
+    const validated = validateExternalUrl(url);
+    if (validated.ok) {
+      shell.openExternal(validated.value);
     }
     return { action: "deny" };
   });
@@ -94,6 +131,48 @@ function createWindow() {
       mainWindow?.hide();
     }
   });
+}
+
+function setupSessionHardening() {
+  // Deny device/media permissions; only desktop notifications (new job
+  // alerts) are used by the renderer.
+  session.defaultSession.setPermissionRequestHandler(
+    (_webContents, permission, callback) => {
+      callback(permission === "notifications");
+    },
+  );
+
+  // Socket.IO runs in the renderer. A file:// page sends "Origin: null",
+  // which the API CORS allowlist rightly rejects. For websocket handshakes
+  // to the configured API origin only, drop the Origin header so the API
+  // treats it as a non-browser client (the JWT in the handshake auth is
+  // still verified server-side). No other request is touched.
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    { urls: ["*://*/*"] },
+    (details, callback) => {
+      const configured = getConfiguredServerUrl();
+      let stripOrigin = false;
+      if (configured) {
+        try {
+          const target = new URL(details.url);
+          const api = new URL(configured);
+          stripOrigin =
+            (target.protocol === "ws:" || target.protocol === "wss:") &&
+            target.host === api.host;
+        } catch {
+          stripOrigin = false;
+        }
+      }
+      if (!stripOrigin) {
+        callback({ requestHeaders: details.requestHeaders });
+        return;
+      }
+      const requestHeaders = { ...details.requestHeaders };
+      delete requestHeaders.Origin;
+      delete requestHeaders.origin;
+      callback({ requestHeaders });
+    },
+  );
 }
 
 function createTray() {
@@ -147,7 +226,10 @@ function readStoredData(): Record<string, any> {
     const filePath = getConfigFilePath();
     if (!fs.existsSync(filePath)) return {};
     const content = fs.readFileSync(filePath, "utf-8");
-    return JSON.parse(content);
+    const parsed = JSON.parse(content);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed
+      : {};
   } catch {
     return {};
   }
@@ -156,19 +238,45 @@ function readStoredData(): Record<string, any> {
 function writeStoredData(data: Record<string, any>): void {
   try {
     const filePath = getConfigFilePath();
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), "utf-8");
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), {
+      encoding: "utf-8",
+      mode: 0o600,
+    });
   } catch (err) {
     console.error("Failed to write stored data:", err);
   }
 }
 
+/** Canonical configured API base URL from userData, or null if unset/invalid. */
+function getConfiguredServerUrl(): string | null {
+  const raw = readStoredData()["server_url"];
+  return typeof raw === "string" ? normalizeApiServerUrl(raw) : null;
+}
+
+function getServerMode(): "hosted" | "local-fallback" | "unconfigured" {
+  const configured = getConfiguredServerUrl();
+  if (!configured) return "unconfigured";
+  return isLoopbackApiUrl(configured) ? "local-fallback" : "hosted";
+}
+
+/** Only the main window's renderer may use IPC. */
+function assertTrustedSender(event: IpcMainInvokeEvent): void {
+  if (!mainWindow || event.sender !== mainWindow.webContents) {
+    throw new Error("IPC call from an untrusted sender was rejected.");
+  }
+}
+
 function setupIpcHandlers() {
   // 1. printers:list
-  ipcMain.handle("printers:list", async () => {
+  ipcMain.handle("printers:list", async (event) => {
+    assertTrustedSender(event);
     try {
       const printers = await getSystemPrinters();
       if (Array.isArray(printers) && printers.length > 0) {
-        return printers.map((p: any) => (typeof p === "string" ? p : p.name));
+        return printers
+          .map((p: any) => (typeof p === "string" ? p : p.name))
+          .filter((name: unknown) => typeof name === "string" && name.length > 0)
+          .slice(0, 100);
       }
     } catch (err) {
       console.warn(
@@ -181,7 +289,7 @@ function setupIpcHandlers() {
       try {
         const webPrinters = await mainWindow.webContents.getPrintersAsync();
         if (webPrinters.length > 0) {
-          return webPrinters.map((p) => p.name);
+          return webPrinters.map((p) => p.name).slice(0, 100);
         }
       } catch (err) {
         console.error("Failed to get webContents printers:", err);
@@ -192,7 +300,14 @@ function setupIpcHandlers() {
   });
 
   // 2. print:pdf (Real pdf-to-printer / SumatraPDF integration)
-  ipcMain.handle("print:pdf", async (_event, params) => {
+  ipcMain.handle("print:pdf", async (event, params) => {
+    assertTrustedSender(event);
+    const validated = validatePrintParams(params);
+    if (!validated.ok) {
+      return { success: false, error: validated.error };
+    }
+    const printParams = validated.value;
+
     const tempDir = path.join(os.tmpdir(), "chhapai");
     if (!fs.existsSync(tempDir)) {
       fs.mkdirSync(tempDir, { recursive: true });
@@ -204,41 +319,32 @@ function setupIpcHandlers() {
     );
 
     try {
-      if (!params.fileData || params.fileData.byteLength === 0) {
-        throw new Error("Khali file data mila (Empty PDF data)");
-      }
-
-      const buffer = Buffer.from(params.fileData);
+      const buffer = Buffer.from(
+        printParams.fileData.buffer,
+        printParams.fileData.byteOffset,
+        printParams.fileData.byteLength,
+      );
       fs.writeFileSync(tempFilePath, buffer);
 
       const printOptions: any = {
         silent: true,
-        copies: params.copies || 1,
-        monochrome: params.monochrome ?? true,
-        side: params.duplex ? "duplexlong" : "simplex",
+        copies: printParams.copies,
+        monochrome: printParams.monochrome,
+        side: printParams.duplex ? "duplexlong" : "simplex",
       };
 
-      if (params.printer) {
-        printOptions.printer = params.printer;
+      if (printParams.printer) {
+        printOptions.printer = printParams.printer;
       }
-      if (params.pages) {
-        printOptions.pages = params.pages;
+      if (printParams.pages) {
+        printOptions.pages = printParams.pages;
       }
-      if (params.paperSize) {
-        printOptions.paperSize = params.paperSize;
+      if (printParams.paperSize) {
+        printOptions.paperSize = printParams.paperSize;
       }
       if (process.env.SUMATRAPDF_PATH && fs.existsSync(process.env.SUMATRAPDF_PATH)) {
         printOptions.sumatraPdfPath = process.env.SUMATRAPDF_PATH;
       }
-
-      console.log("[PrintWorker Main] Printing via pdf-to-printer:", {
-        printer: printOptions.printer,
-        copies: printOptions.copies,
-        pages: printOptions.pages,
-        side: printOptions.side,
-        monochrome: printOptions.monochrome,
-        tempFile: tempFilePath,
-      });
 
       await printPdfToPrinter(tempFilePath, printOptions);
 
@@ -269,13 +375,19 @@ function setupIpcHandlers() {
   });
 
   // 3. app:version
-  ipcMain.handle("app:version", () => app.getVersion());
+  ipcMain.handle("app:version", (event) => {
+    assertTrustedSender(event);
+    return app.getVersion();
+  });
 
   // 4. autostart:set
-  ipcMain.handle("autostart:set", (_event, enable: boolean) => {
+  ipcMain.handle("autostart:set", (event, enable: unknown) => {
+    assertTrustedSender(event);
+    const validated = validateBoolean(enable, "autostart");
+    if (!validated.ok) return false;
     try {
       app.setLoginItemSettings({
-        openAtLogin: enable,
+        openAtLogin: validated.value,
         path: process.execPath,
       });
       return true;
@@ -285,16 +397,20 @@ function setupIpcHandlers() {
   });
 
   // 5. window:flash
-  ipcMain.on("window:flash", () => {
-    if (mainWindow && !mainWindow.isFocused()) {
+  ipcMain.on("window:flash", (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return;
+    if (!mainWindow.isFocused()) {
       mainWindow.flashFrame(true);
     }
   });
 
-  // 6. Secure store:get
-  ipcMain.handle("store:get", (_event, key: string) => {
+  // 6. Secure store:get (allowlisted keys only)
+  ipcMain.handle("store:get", (event, key: unknown) => {
+    assertTrustedSender(event);
+    const validatedKey = validateStoreKey(key);
+    if (!validatedKey.ok) throw new Error(validatedKey.error);
     const store = readStoredData();
-    const rawVal = store[key];
+    const rawVal = store[validatedKey.value];
     if (rawVal === undefined || rawVal === null) return null;
 
     if (
@@ -312,85 +428,187 @@ function setupIpcHandlers() {
     return rawVal;
   });
 
-  // 7. Secure store:set
-  ipcMain.handle("store:set", (_event, key: string, value: any) => {
+  // 7. Secure store:set (allowlisted keys, typed values)
+  ipcMain.handle("store:set", (event, key: unknown, value: unknown) => {
+    assertTrustedSender(event);
+    const validatedKey = validateStoreKey(key);
+    if (!validatedKey.ok) throw new Error(validatedKey.error);
+    const validatedValue = validateStoreValue(validatedKey.value, value);
+    if (!validatedValue.ok) throw new Error(validatedValue.error);
+
     const store = readStoredData();
+    const canonical = validatedValue.value;
+
+    // Pointing the counter at a different API must not carry the old
+    // session over: drop stored credentials in the same write.
+    if (validatedKey.value === "server_url") {
+      const previous = normalizeApiServerUrl(store["server_url"]);
+      if (previous !== canonical) {
+        delete store["refresh_token"];
+        delete store["user_role"];
+      }
+    }
+
     if (
-      typeof value === "string" &&
-      safeStorage.isEncryptionAvailable() &&
-      (key.includes("token") ||
-        key.includes("password") ||
-        key.includes("Secret"))
+      validatedKey.value === "refresh_token" &&
+      typeof canonical === "string" &&
+      safeStorage.isEncryptionAvailable()
     ) {
-      const encrypted = safeStorage.encryptString(value);
-      store[key] = "enc:" + encrypted.toString("base64");
+      const encrypted = safeStorage.encryptString(canonical);
+      store[validatedKey.value] = "enc:" + encrypted.toString("base64");
     } else {
-      store[key] = value;
+      store[validatedKey.value] = canonical;
     }
     writeStoredData(store);
+    return canonical;
   });
 
   // 8. Secure store:delete
-  ipcMain.handle("store:delete", (_event, key: string) => {
+  ipcMain.handle("store:delete", (event, key: unknown) => {
+    assertTrustedSender(event);
+    const validatedKey = validateStoreKey(key);
+    if (!validatedKey.ok) throw new Error(validatedKey.error);
     const store = readStoredData();
-    delete store[key];
+    delete store[validatedKey.value];
     writeStoredData(store);
   });
 
   // 9. server:status
-  ipcMain.handle("server:status", () => {
-    return serverManager.getStatus();
+  ipcMain.handle("server:status", (event) => {
+    assertTrustedSender(event);
+    return {
+      ...serverManager.getStatus(),
+      mode: getServerMode(),
+      configuredServerUrl: getConfiguredServerUrl(),
+    };
   });
 
-  // 10. app:openExternal
-  ipcMain.handle("app:openExternal", (_event, url: string) => {
-    if (typeof url === "string" && (url.startsWith("http:") || url.startsWith("https:"))) {
-      return shell.openExternal(url);
-    }
+  // 10. app:openExternal (https only)
+  ipcMain.handle("app:openExternal", async (event, url: unknown) => {
+    assertTrustedSender(event);
+    const validated = validateExternalUrl(url);
+    if (!validated.ok) throw new Error(validated.error);
+    await shell.openExternal(validated.value);
   });
 
-  // 11. api:fetch (Main process native fetch - zero CORS/PNA restrictions)
-  ipcMain.handle("api:fetch", async (_event, { url, options }) => {
-    try {
-      const fetchOpts: any = {
-        method: options?.method || "GET",
-        headers: options?.headers || {},
-      };
-      if (options?.body) {
-        fetchOpts.body = options.body;
-      }
-      const res = await net.fetch(url, fetchOpts);
-      const text = await res.text();
-      let data: any = null;
-      try {
-        data = JSON.parse(text);
-      } catch {
-        data = text;
-      }
-      return {
-        status: res.status,
-        ok: res.ok,
-        headers: Object.fromEntries(res.headers.entries()),
-        data,
-        text,
-      };
-    } catch (err: any) {
-      console.error("[Main net.fetch error]:", err);
+  // 11. api:fetch (main-process fetch, pinned to the configured API origin)
+  ipcMain.handle("api:fetch", async (event, payload: unknown) => {
+    assertTrustedSender(event);
+    const validated = validateApiFetchRequest(
+      payload,
+      getConfiguredServerUrl(),
+    );
+    if (!validated.ok) {
       return {
         status: 0,
         ok: false,
         headers: {},
         data: null,
-        text: err?.message || "Network request failed",
-        error: err?.message || "Network request failed",
+        text: validated.error,
+        error: validated.error,
+        code: "IPC_VALIDATION_ERROR",
       };
+    }
+    const { url, method, headers, body, responseType } = validated.value;
+
+    const timeoutMs = responseType === "binary" ? 120_000 : 30_000;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await net.fetch(url, {
+        method,
+        headers,
+        body,
+        // Never follow a redirect to another origin with the
+        // Authorization header attached.
+        redirect: "error",
+        signal: controller.signal,
+      });
+
+      const maxBytes =
+        responseType === "binary"
+          ? MAX_BINARY_RESPONSE_BYTES
+          : MAX_JSON_RESPONSE_BYTES;
+      const buffer = Buffer.from(await res.arrayBuffer());
+      if (buffer.byteLength > maxBytes) {
+        return {
+          status: 0,
+          ok: false,
+          headers: {},
+          data: null,
+          text: "API response exceeded the maximum allowed size.",
+          error: "API response exceeded the maximum allowed size.",
+          code: "RESPONSE_TOO_LARGE",
+        };
+      }
+
+      const responseHeaders = Object.fromEntries(res.headers.entries());
+      if (responseType === "binary") {
+        return {
+          status: res.status,
+          ok: res.ok,
+          headers: responseHeaders,
+          data: null,
+          text: "",
+          base64: buffer.toString("base64"),
+          contentType: responseHeaders["content-type"] || "application/octet-stream",
+        };
+      }
+
+      const text = buffer.toString("utf-8");
+      let data: any = null;
+      if (responseType === "json") {
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = text;
+        }
+      }
+      return {
+        status: res.status,
+        ok: res.ok,
+        headers: responseHeaders,
+        data,
+        text,
+      };
+    } catch (err: any) {
+      console.error("[Main net.fetch error]:", err);
+      const message =
+        err?.name === "AbortError"
+          ? "API request timed out."
+          : err?.message || "Network request failed";
+      return {
+        status: 0,
+        ok: false,
+        headers: {},
+        data: null,
+        text: message,
+        error: message,
+      };
+    } finally {
+      clearTimeout(timer);
     }
   });
 
-  // 12. server:restart
-  ipcMain.handle("server:restart", async () => {
+  // 12. server:restart (local fallback only; hosted mode has no local server)
+  ipcMain.handle("server:restart", async (event) => {
+    assertTrustedSender(event);
+    if (getServerMode() !== "local-fallback") {
+      return {
+        ...serverManager.getStatus(),
+        mode: getServerMode(),
+        configuredServerUrl: getConfiguredServerUrl(),
+        error:
+          "Embedded server sirf local fallback mode me chalta hai. Hosted API mode me server restart ki zaroorat nahi.",
+      };
+    }
     serverManager.stop();
-    return await serverManager.start();
+    const status = await serverManager.start();
+    return {
+      ...status,
+      mode: getServerMode(),
+      configuredServerUrl: getConfiguredServerUrl(),
+    };
   });
 }
 

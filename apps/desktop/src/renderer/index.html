@@ -3,6 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      Content Security Policy for the counter renderer. API JSON/binary
+      traffic goes through the main-process api:fetch IPC; connect-src only
+      needs to cover the Socket.IO websocket to the configured hosted API
+      (plus loopback for the local fallback / development).
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; frame-src blob:; connect-src 'self' https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'self'"
+    />
     <title>Chhapai - Shop Counter</title>
   </head>
   <body class="bg-slate-50 text-slate-900 select-none antialiased">

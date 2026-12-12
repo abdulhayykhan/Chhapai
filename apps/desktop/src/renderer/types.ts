@@ -21,6 +21,10 @@ export interface Shop {
   rateBwDouble: number | string;
   rateColorSingle: number | string;
   rateColorDouble: number | string;
+  /** Price multiplier for A3 paper relative to the A4 rates (owner-only). */
+  paperSizeMultiplierA3?: number | string;
+  /** Price multiplier for Legal paper relative to the A4 rates (owner-only). */
+  paperSizeMultiplierLegal?: number | string;
   maxFileMb: number;
   maxPages: number;
   retentionMinutes: number;

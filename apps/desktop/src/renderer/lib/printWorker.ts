@@ -1,4 +1,5 @@
 import { adminApi } from "./api";
+import { formatTokenLabel } from "./tokenLabel";
 import { PrintJobDto, Shop } from "../types";
 
 class PrintWorkerService {
@@ -26,7 +27,7 @@ class PrintWorkerService {
   handleJobApproved(job: PrintJobDto) {
     if (this.shop?.autoPrint) {
       console.log(
-        `[PrintWorker] Auto-print triggered for job #${job.tokenLabel} (${job.id})`,
+        `[PrintWorker] Auto-print triggered for job ${formatTokenLabel(job.tokenLabel)} (${job.id})`,
       );
       this.enqueue(job.id);
     }
@@ -90,7 +91,7 @@ class PrintWorkerService {
 
       // Step 3: Download PDF file bytes from authenticated API endpoint
       console.log(
-        `[PrintWorker] Downloading PDF for job #${claimedJob.tokenLabel}...`,
+        `[PrintWorker] Downloading PDF for job ${formatTokenLabel(claimedJob.tokenLabel)}...`,
       );
       const fileBlob = await adminApi.getFileBlob(jobId);
       let fileData: ArrayBuffer;
@@ -105,7 +106,7 @@ class PrintWorkerService {
 
       // Step 4: Send over IPC to Electron main process (pdf-to-printer)
       console.log(
-        `[PrintWorker] Sending job #${claimedJob.tokenLabel} to Windows spooler via IPC...`,
+        `[PrintWorker] Sending job ${formatTokenLabel(claimedJob.tokenLabel)} to Windows spooler via IPC...`,
       );
       let printResult: { success: boolean; error?: string } = { success: true };
 
@@ -135,7 +136,7 @@ class PrintWorkerService {
 
       // Step 5: Complete job (PRINTING -> COMPLETED)
       console.log(
-        `[PrintWorker] Marking job #${claimedJob.tokenLabel} as COMPLETED...`,
+        `[PrintWorker] Marking job ${formatTokenLabel(claimedJob.tokenLabel)} as COMPLETED...`,
       );
       await adminApi.completeJob(jobId);
     } catch (err: any) {
