@@ -7,7 +7,9 @@ import { AdminGateway } from "../realtime/admin.gateway.js";
 import {
   calcQuote,
   ErrorCode,
+  InvalidPageRangeError,
   JobStatus,
+  PaperSize,
   QuoteRequestDto,
   CreateJobDto,
   ShopRates,
@@ -20,6 +22,52 @@ const nanoid24 = customAlphabet(
   "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
   24,
 );
+
+function shopRates(shop: any): ShopRates {
+  return {
+    rateBwSingle: Number(shop.rateBwSingle),
+    rateBwDouble: Number(shop.rateBwDouble),
+    rateColorSingle: Number(shop.rateColorSingle),
+    rateColorDouble: Number(shop.rateColorDouble),
+    paperSizeMultiplierA3:
+      shop.paperSizeMultiplierA3 === null ||
+      shop.paperSizeMultiplierA3 === undefined
+        ? undefined
+        : Number(shop.paperSizeMultiplierA3),
+    paperSizeMultiplierLegal:
+      shop.paperSizeMultiplierLegal === null ||
+      shop.paperSizeMultiplierLegal === undefined
+        ? undefined
+        : Number(shop.paperSizeMultiplierLegal),
+  };
+}
+
+function assertUploadNotExpired(upload: { expiresAt?: Date | string | null }) {
+  if (!upload.expiresAt) return;
+  const expiresAt = new Date(upload.expiresAt).getTime();
+  if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
+    throw new AppException(
+      ErrorCode.UPLOAD_EXPIRED,
+      "Upload session has expired. Please upload the file again.",
+      HttpStatus.GONE,
+    );
+  }
+}
+
+function quoteOrThrow(input: Parameters<typeof calcQuote>[0]) {
+  try {
+    return calcQuote(input);
+  } catch (err) {
+    if (err instanceof InvalidPageRangeError) {
+      throw new AppException(
+        ErrorCode.INVALID_PAGE_RANGE,
+        err.message,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    throw err;
+  }
+}
 
 @Injectable()
 export class PublicService {
@@ -45,6 +93,8 @@ export class PublicService {
         rateBwDouble: true,
         rateColorSingle: true,
         rateColorDouble: true,
+        paperSizeMultiplierA3: true,
+        paperSizeMultiplierLegal: true,
         maxFileMb: true,
         maxPages: true,
       },
@@ -62,12 +112,7 @@ export class PublicService {
       name: shop.name,
       nameUrdu: shop.nameUrdu,
       isOpen: shop.isOpen,
-      rates: {
-        rateBwSingle: Number(shop.rateBwSingle),
-        rateBwDouble: Number(shop.rateBwDouble),
-        rateColorSingle: Number(shop.rateColorSingle),
-        rateColorDouble: Number(shop.rateColorDouble),
-      },
+      rates: shopRates(shop),
       maxFileMb: shop.maxFileMb,
       maxPages: shop.maxPages,
       acceptedTypes: [
@@ -126,17 +171,24 @@ export class PublicService {
 
     // Create Upload record
     const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000); // 2 hours upload session
-    const upload = await this.prisma.upload.create({
-      data: {
-        shopId: shop.id,
-        fileKey,
-        originalName: file.originalname.slice(0, 255),
-        originalMime: file.mimetype,
-        sizeBytes,
-        pageCount,
-        expiresAt,
-      },
-    });
+    let upload;
+    try {
+      upload = await this.prisma.upload.create({
+        data: {
+          shopId: shop.id,
+          fileKey,
+          originalName: file.originalname.slice(0, 255),
+          originalMime: file.mimetype,
+          sizeBytes,
+          pageCount,
+          expiresAt,
+        },
+      });
+    } catch (err) {
+      // Do not leave an orphaned customer file in storage.
+      await this.storage.delete(fileKey).catch(() => {});
+      throw err;
+    }
 
     return {
       uploadId: upload.id,
@@ -158,6 +210,7 @@ export class PublicService {
         HttpStatus.NOT_FOUND,
       );
     }
+    assertUploadNotExpired(upload);
 
     const shop = await this.prisma.shop.findUnique({
       where: { id: upload.shopId },
@@ -171,26 +224,22 @@ export class PublicService {
       );
     }
 
-    const rates: ShopRates = {
-      rateBwSingle: Number(shop.rateBwSingle),
-      rateBwDouble: Number(shop.rateBwDouble),
-      rateColorSingle: Number(shop.rateColorSingle),
-      rateColorDouble: Number(shop.rateColorDouble),
-    };
-
-    const quote = calcQuote({
+    const quote = quoteOrThrow({
       totalPages: upload.pageCount,
       copies: dto.copies,
       colorMode: dto.colorMode,
       sides: dto.sides,
       pageRange: dto.pageRange,
-      rates,
+      paperSize: dto.paperSize ?? PaperSize.A4,
+      rates: shopRates(shop),
     });
 
     return {
       pagesPerCopy: quote.pagesPerCopy,
       printedPages: quote.printedPages,
       unitRate: quote.unitRate,
+      paperSize: quote.paperSize,
+      paperSizeMultiplier: quote.paperSizeMultiplier,
       total: quote.calculatedAmount,
     };
   }
@@ -208,6 +257,8 @@ export class PublicService {
         HttpStatus.NOT_FOUND,
       );
     }
+
+    assertUploadNotExpired(upload);
 
     if (upload.job) {
       throw new AppException(
@@ -232,20 +283,14 @@ export class PublicService {
       throw new AppException(ErrorCode.SHOP_CLOSED, "Shop is currently closed");
     }
 
-    const rates: ShopRates = {
-      rateBwSingle: Number(shop.rateBwSingle),
-      rateBwDouble: Number(shop.rateBwDouble),
-      rateColorSingle: Number(shop.rateColorSingle),
-      rateColorDouble: Number(shop.rateColorDouble),
-    };
-
-    const quote = calcQuote({
+    const quote = quoteOrThrow({
       totalPages: upload.pageCount,
       copies: dto.copies,
       colorMode: dto.colorMode,
       sides: dto.sides,
       pageRange: dto.pageRange,
-      rates,
+      paperSize: dto.paperSize ?? PaperSize.A4,
+      rates: shopRates(shop),
     });
 
     const publicToken = nanoid24();
@@ -372,14 +417,24 @@ export class PublicService {
     }
 
     const updatedJob = await this.prisma.$transaction(async (tx) => {
-      const j = await tx.printJob.update({
-        where: { id: job.id },
+      // Atomic conditional transition: only cancel if the job is still
+      // pending. If staff approved it in the meantime, zero rows change
+      // and the customer gets a 409 instead of cancelling an approved job.
+      const result = await tx.printJob.updateMany({
+        where: { id: job.id, status: JobStatus.PENDING_APPROVAL },
         data: { status: JobStatus.CANCELLED },
       });
+      if (result.count === 0) {
+        throw new AppException(
+          ErrorCode.INVALID_STATE_TRANSITION,
+          "Job can no longer be cancelled because its state changed",
+          HttpStatus.CONFLICT,
+        );
+      }
 
       await tx.jobEvent.create({
         data: {
-          jobId: j.id,
+          jobId: job.id,
           type: "CANCELLED",
           fromStatus: JobStatus.PENDING_APPROVAL,
           toStatus: JobStatus.CANCELLED,
@@ -387,7 +442,7 @@ export class PublicService {
         },
       });
 
-      return j;
+      return tx.printJob.findUniqueOrThrow({ where: { id: job.id } });
     });
 
     return {

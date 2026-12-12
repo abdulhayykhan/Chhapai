@@ -29,6 +29,8 @@ async function main() {
           rateBwDouble: 4.0,
           rateColorSingle: 30.0,
           rateColorDouble: 25.0,
+          paperSizeMultiplierA3: 2.0,
+          paperSizeMultiplierLegal: 1.5,
           maxFileMb: 25,
           maxPages: 200,
           retentionMinutes: 60,
@@ -60,6 +62,13 @@ async function main() {
       });
       console.log(`[Seed] Created owner admin: ${admin.email} (${admin.id})`);
     } else {
+      if (admin.shopId !== shop.id) {
+        throw new Error(
+          "[Seed] SEED_ADMIN_EMAIL already belongs to a different shop. " +
+            "Refusing to reassign it. Use a different email or fix the " +
+            "existing user manually.",
+        );
+      }
       console.log(
         `[Seed] Admin user already exists: ${admin.email} (${admin.id})`,
       );

@@ -8,8 +8,10 @@ import {
   JobStatus,
   PaymentStatus,
   UpdateSettingsDto,
+  UserRole,
   validateTransition,
 } from "@chhapai/shared";
+import { karachiDayRange } from "../common/karachi-time.js";
 import { AppException } from "../common/exceptions/app.exception.js";
 import { ConfigService } from "@nestjs/config";
 import * as QRCode from "qrcode";
@@ -42,6 +44,78 @@ export class AdminService {
         HttpStatus.CONFLICT,
       );
     }
+  }
+
+  private requireOwner(
+    actorRole: UserRole | string | undefined,
+    action: string,
+  ) {
+    if (actorRole !== UserRole.OWNER) {
+      throw new AppException(
+        ErrorCode.FORBIDDEN,
+        `Only the shop owner can ${action}`,
+        HttpStatus.FORBIDDEN,
+      );
+    }
+  }
+
+  /**
+   * Atomic conditional state transition. The update only applies when the
+   * job is still in the expected status, so two operators acting at the
+   * same time cannot both succeed: the loser gets a 409. The job event is
+   * written in the same transaction as the state change.
+   */
+  private async transitionJob(args: {
+    shopId: string;
+    jobId: string;
+    fromStatus: JobStatus;
+    toStatus: JobStatus;
+    data: Record<string, unknown>;
+    eventType: string;
+    actorUserId?: string | null;
+    message?: string;
+    allowedFrom?: JobStatus[];
+  }) {
+    if (args.allowedFrom && !args.allowedFrom.includes(args.fromStatus)) {
+      throw new AppException(
+        ErrorCode.INVALID_STATE_TRANSITION,
+        `Invalid state transition from ${args.fromStatus} to ${args.toStatus}`,
+        HttpStatus.CONFLICT,
+      );
+    }
+    this.checkTransition(args.fromStatus, args.toStatus);
+
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.printJob.updateMany({
+        where: {
+          id: args.jobId,
+          shopId: args.shopId,
+          status: args.fromStatus,
+        },
+        data: { ...args.data, status: args.toStatus } as any,
+      });
+      if (result.count === 0) {
+        throw new AppException(
+          ErrorCode.INVALID_STATE_TRANSITION,
+          "Job state changed by another operator. Refresh and retry.",
+          HttpStatus.CONFLICT,
+        );
+      }
+      await tx.jobEvent.create({
+        data: {
+          jobId: args.jobId,
+          type: args.eventType,
+          fromStatus: args.fromStatus,
+          toStatus: args.toStatus,
+          actorUserId: args.actorUserId ?? null,
+          message: args.message,
+        },
+      });
+      return tx.printJob.findUniqueOrThrow({
+        where: { id: args.jobId },
+        include: { upload: true },
+      });
+    });
   }
 
   async listJobs(shopId: string, query: ListJobsQuery) {
@@ -151,47 +225,40 @@ export class AdminService {
     jobId: string,
     actorUserId: string,
     dto: ApproveJobDto,
+    actorRole?: UserRole | string,
   ) {
     const job = await this.getJobDetail(shopId, jobId);
-    this.checkTransition(job.status as JobStatus, JobStatus.APPROVED);
+
+    // Least privilege: staff can approve at the calculated price and mark
+    // the job paid, but changing the price is owner-only.
+    const isPriceOverride =
+      dto.finalAmount !== undefined && dto.finalAmount !== job.calculatedAmount;
+    if (isPriceOverride) {
+      this.requireOwner(actorRole, "change the price of a job");
+    }
 
     const now = new Date();
-    const updateData: any = {
-      status: JobStatus.APPROVED,
-      approvedAt: now,
-    };
-
+    const updateData: Record<string, unknown> = { approvedAt: now };
     if (dto.finalAmount !== undefined) {
       updateData.finalAmount = dto.finalAmount;
     }
-
     if (dto.markPaid) {
       updateData.paymentStatus = PaymentStatus.PAID;
       updateData.paidAt = now;
     }
 
-    const updatedJob = await this.prisma.$transaction(async (tx) => {
-      const j = await tx.printJob.update({
-        where: { id: jobId },
-        data: updateData,
-        include: { upload: true },
-      });
-
-      await tx.jobEvent.create({
-        data: {
-          jobId,
-          type: "APPROVED",
-          fromStatus: job.status,
-          toStatus: JobStatus.APPROVED,
-          actorUserId,
-          message:
-            dto.finalAmount !== undefined
-              ? `Price adjusted to ${dto.finalAmount} PKR`
-              : undefined,
-        },
-      });
-
-      return j;
+    const updatedJob = await this.transitionJob({
+      shopId,
+      jobId,
+      fromStatus: job.status as JobStatus,
+      toStatus: JobStatus.APPROVED,
+      allowedFrom: [JobStatus.PENDING_APPROVAL],
+      data: updateData,
+      eventType: "APPROVED",
+      actorUserId,
+      message: isPriceOverride
+        ? `Price adjusted to ${dto.finalAmount} PKR`
+        : undefined,
     });
 
     this.adminGateway.emitJobApproved(shopId, updatedJob);
@@ -206,124 +273,85 @@ export class AdminService {
     reason: string,
   ) {
     const job = await this.getJobDetail(shopId, jobId);
-    this.checkTransition(job.status as JobStatus, JobStatus.REJECTED);
-
-    const updatedJob = await this.prisma.$transaction(async (tx) => {
-      const j = await tx.printJob.update({
-        where: { id: jobId },
-        data: {
-          status: JobStatus.REJECTED,
-          rejectReason: reason,
-        },
-        include: { upload: true },
-      });
-
-      await tx.jobEvent.create({
-        data: {
-          jobId,
-          type: "REJECTED",
-          fromStatus: job.status,
-          toStatus: JobStatus.REJECTED,
-          actorUserId,
-          message: reason,
-        },
-      });
-
-      return j;
+    const updatedJob = await this.transitionJob({
+      shopId,
+      jobId,
+      fromStatus: job.status as JobStatus,
+      toStatus: JobStatus.REJECTED,
+      allowedFrom: [JobStatus.PENDING_APPROVAL],
+      data: { rejectReason: reason },
+      eventType: "REJECTED",
+      actorUserId,
+      message: reason,
     });
-
     this.adminGateway.emitJobUpdated(shopId, updatedJob);
     return updatedJob;
   }
 
   async cancelJob(shopId: string, jobId: string, actorUserId: string) {
     const job = await this.getJobDetail(shopId, jobId);
-    this.checkTransition(job.status as JobStatus, JobStatus.CANCELLED);
-
-    const updatedJob = await this.prisma.$transaction(async (tx) => {
-      const j = await tx.printJob.update({
-        where: { id: jobId },
-        data: {
-          status: JobStatus.CANCELLED,
-        },
-        include: { upload: true },
-      });
-
-      await tx.jobEvent.create({
-        data: {
-          jobId,
-          type: "CANCELLED",
-          fromStatus: job.status,
-          toStatus: JobStatus.CANCELLED,
-          actorUserId,
-          message: "Cancelled by operator",
-        },
-      });
-
-      return j;
+    const updatedJob = await this.transitionJob({
+      shopId,
+      jobId,
+      fromStatus: job.status as JobStatus,
+      toStatus: JobStatus.CANCELLED,
+      data: {},
+      eventType: "CANCELLED",
+      actorUserId,
+      message: "Cancelled by operator",
     });
-
     this.adminGateway.emitJobUpdated(shopId, updatedJob);
     return updatedJob;
   }
 
   async retryJob(shopId: string, jobId: string, actorUserId: string) {
     const job = await this.getJobDetail(shopId, jobId);
-    this.checkTransition(job.status as JobStatus, JobStatus.APPROVED);
-
-    const updatedJob = await this.prisma.$transaction(async (tx) => {
-      const j = await tx.printJob.update({
-        where: { id: jobId },
-        data: {
-          status: JobStatus.APPROVED,
-          failReason: null,
-          approvedAt: new Date(),
-        },
-        include: { upload: true },
-      });
-
-      await tx.jobEvent.create({
-        data: {
-          jobId,
-          type: "RETRIED",
-          fromStatus: job.status,
-          toStatus: JobStatus.APPROVED,
-          actorUserId,
-          message: "Retried by operator",
-        },
-      });
-
-      return j;
+    const updatedJob = await this.transitionJob({
+      shopId,
+      jobId,
+      fromStatus: job.status as JobStatus,
+      toStatus: JobStatus.APPROVED,
+      allowedFrom: [JobStatus.FAILED],
+      data: { failReason: null, approvedAt: new Date() },
+      eventType: "RETRIED",
+      actorUserId,
+      message: "Retried by operator",
     });
-
     this.adminGateway.emitJobApproved(shopId, updatedJob);
     this.adminGateway.emitJobUpdated(shopId, updatedJob);
     return updatedJob;
   }
 
   async markPaid(shopId: string, jobId: string, actorUserId: string) {
-    const job = await this.getJobDetail(shopId, jobId);
+    await this.getJobDetail(shopId, jobId);
 
     const updatedJob = await this.prisma.$transaction(async (tx) => {
-      const j = await tx.printJob.update({
-        where: { id: jobId },
+      // Atomic and idempotent: only the first mark-paid writes the event.
+      const result = await tx.printJob.updateMany({
+        where: {
+          id: jobId,
+          shopId,
+          paymentStatus: PaymentStatus.UNPAID,
+        },
         data: {
           paymentStatus: PaymentStatus.PAID,
           paidAt: new Date(),
         },
+      });
+      if (result.count === 1) {
+        await tx.jobEvent.create({
+          data: {
+            jobId,
+            type: "PAID",
+            actorUserId,
+            message: "Marked paid by operator",
+          },
+        });
+      }
+      return tx.printJob.findUniqueOrThrow({
+        where: { id: jobId },
         include: { upload: true },
       });
-
-      await tx.jobEvent.create({
-        data: {
-          jobId,
-          type: "PAID",
-          actorUserId,
-          message: "Marked paid by operator",
-        },
-      });
-
-      return j;
     });
 
     this.adminGateway.emitJobUpdated(shopId, updatedJob);
@@ -336,43 +364,39 @@ export class AdminService {
    * if zero rows changed, return 409."
    */
   async claimJob(shopId: string, jobId: string, actorUserId?: string) {
-    const now = new Date();
-
-    const result = await this.prisma.printJob.updateMany({
-      where: {
-        id: jobId,
-        shopId,
-        status: JobStatus.APPROVED,
-      },
-      data: {
-        status: JobStatus.PRINTING,
-        printStartedAt: now,
-      },
-    });
-
-    if (result.count === 0) {
-      throw new AppException(
-        ErrorCode.INVALID_STATE_TRANSITION,
-        "Cannot claim job: job is not in APPROVED state or was already claimed",
-        HttpStatus.CONFLICT,
-      );
-    }
-
-    // Log the event and fetch the claimed job
-    const claimedJob = await this.prisma.printJob.findUniqueOrThrow({
-      where: { id: jobId },
-      include: { upload: true },
-    });
-
-    await this.prisma.jobEvent.create({
-      data: {
-        jobId,
-        type: "CLAIMED",
-        fromStatus: JobStatus.APPROVED,
-        toStatus: JobStatus.PRINTING,
-        actorUserId: actorUserId || null,
-        message: "Claimed by print worker",
-      },
+    const claimedJob = await this.prisma.$transaction(async (tx) => {
+      const result = await tx.printJob.updateMany({
+        where: {
+          id: jobId,
+          shopId,
+          status: JobStatus.APPROVED,
+        },
+        data: {
+          status: JobStatus.PRINTING,
+          printStartedAt: new Date(),
+        },
+      });
+      if (result.count === 0) {
+        throw new AppException(
+          ErrorCode.INVALID_STATE_TRANSITION,
+          "Cannot claim job: job is not in APPROVED state or was already claimed",
+          HttpStatus.CONFLICT,
+        );
+      }
+      await tx.jobEvent.create({
+        data: {
+          jobId,
+          type: "CLAIMED",
+          fromStatus: JobStatus.APPROVED,
+          toStatus: JobStatus.PRINTING,
+          actorUserId: actorUserId || null,
+          message: "Claimed by print worker",
+        },
+      });
+      return tx.printJob.findUniqueOrThrow({
+        where: { id: jobId },
+        include: { upload: true },
+      });
     });
 
     this.adminGateway.emitJobUpdated(shopId, claimedJob);
@@ -381,32 +405,17 @@ export class AdminService {
 
   async completeJob(shopId: string, jobId: string, actorUserId?: string) {
     const job = await this.getJobDetail(shopId, jobId);
-    this.checkTransition(job.status as JobStatus, JobStatus.COMPLETED);
-
-    const updatedJob = await this.prisma.$transaction(async (tx) => {
-      const j = await tx.printJob.update({
-        where: { id: jobId },
-        data: {
-          status: JobStatus.COMPLETED,
-          completedAt: new Date(),
-        },
-        include: { upload: true },
-      });
-
-      await tx.jobEvent.create({
-        data: {
-          jobId,
-          type: "COMPLETED",
-          fromStatus: job.status,
-          toStatus: JobStatus.COMPLETED,
-          actorUserId: actorUserId || null,
-          message: "Printed successfully",
-        },
-      });
-
-      return j;
+    const updatedJob = await this.transitionJob({
+      shopId,
+      jobId,
+      fromStatus: job.status as JobStatus,
+      toStatus: JobStatus.COMPLETED,
+      allowedFrom: [JobStatus.PRINTING],
+      data: { completedAt: new Date() },
+      eventType: "COMPLETED",
+      actorUserId: actorUserId || null,
+      message: "Printed successfully",
     });
-
     this.adminGateway.emitJobUpdated(shopId, updatedJob);
     return updatedJob;
   }
@@ -418,32 +427,17 @@ export class AdminService {
     reason: string,
   ) {
     const job = await this.getJobDetail(shopId, jobId);
-    this.checkTransition(job.status as JobStatus, JobStatus.FAILED);
-
-    const updatedJob = await this.prisma.$transaction(async (tx) => {
-      const j = await tx.printJob.update({
-        where: { id: jobId },
-        data: {
-          status: JobStatus.FAILED,
-          failReason: reason,
-        },
-        include: { upload: true },
-      });
-
-      await tx.jobEvent.create({
-        data: {
-          jobId,
-          type: "FAILED",
-          fromStatus: job.status,
-          toStatus: JobStatus.FAILED,
-          actorUserId: actorUserId || null,
-          message: reason,
-        },
-      });
-
-      return j;
+    const updatedJob = await this.transitionJob({
+      shopId,
+      jobId,
+      fromStatus: job.status as JobStatus,
+      toStatus: JobStatus.FAILED,
+      allowedFrom: [JobStatus.PRINTING],
+      data: { failReason: reason },
+      eventType: "FAILED",
+      actorUserId: actorUserId || null,
+      message: reason,
     });
-
     this.adminGateway.emitJobUpdated(shopId, updatedJob);
     return updatedJob;
   }
@@ -464,7 +458,14 @@ export class AdminService {
     return shop;
   }
 
-  async updateSettings(shopId: string, dto: UpdateSettingsDto) {
+  async updateSettings(
+    shopId: string,
+    dto: UpdateSettingsDto,
+    actorRole?: UserRole | string,
+  ) {
+    // Settings include pricing, so updates are owner-only. Staff keep
+    // queue and print actions, and can still read settings.
+    this.requireOwner(actorRole, "update shop settings");
     const updated = await this.prisma.shop.update({
       where: { id: shopId },
       data: dto as any,
@@ -473,16 +474,25 @@ export class AdminService {
   }
 
   async getDailyReport(shopId: string, dateStr?: string) {
-    const targetDate = dateStr || new Date().toISOString().split("T")[0];
-    const startOfDay = new Date(`${targetDate}T00:00:00.000Z`);
-    const endOfDay = new Date(`${targetDate}T23:59:59.999Z`);
+    // Shop-local day boundaries: a job created at 01:00 PKT belongs to
+    // that Karachi date, not the previous UTC date.
+    let range;
+    try {
+      range = karachiDayRange(dateStr);
+    } catch (err: any) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        err.message,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
 
     const jobs = await this.prisma.printJob.findMany({
       where: {
         shopId,
         createdAt: {
-          gte: startOfDay,
-          lte: endOfDay,
+          gte: range.start,
+          lt: range.end,
         },
       },
     });
@@ -497,6 +507,22 @@ export class AdminService {
       [JobStatus.CANCELLED]: 0,
       [JobStatus.EXPIRED]: 0,
     };
+
+    // Rejected, cancelled and expired jobs never produce revenue, even if
+    // they were marked paid before reaching that state.
+    const nonRevenueStatuses = new Set<string>([
+      JobStatus.REJECTED,
+      JobStatus.CANCELLED,
+      JobStatus.EXPIRED,
+    ]);
+    // Unpaid revenue only counts work the shop has accepted and can still
+    // collect for. Pending jobs are not receivables yet.
+    const collectibleStatuses = new Set<string>([
+      JobStatus.APPROVED,
+      JobStatus.PRINTING,
+      JobStatus.COMPLETED,
+      JobStatus.FAILED,
+    ]);
 
     let pagesBw = 0;
     let pagesColor = 0;
@@ -516,15 +542,18 @@ export class AdminService {
         }
       }
 
+      if (nonRevenueStatuses.has(j.status)) {
+        continue;
+      }
       if (j.paymentStatus === PaymentStatus.PAID) {
         revenuePaid += j.finalAmount;
-      } else {
+      } else if (collectibleStatuses.has(j.status)) {
         revenueUnpaid += j.finalAmount;
       }
     }
 
     return {
-      date: targetDate,
+      date: range.date,
       totalJobs: jobs.length,
       statusCounts,
       pagesPrinted: {

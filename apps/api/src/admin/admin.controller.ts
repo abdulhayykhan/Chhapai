@@ -78,6 +78,7 @@ export class AdminController {
   async approveJob(
     @CurrentUser("shopId") shopId: string,
     @CurrentUser("sub") userId: string,
+    @CurrentUser("role") role: string,
     @Param("id") id: string,
     @Body() body: any,
   ) {
@@ -89,7 +90,7 @@ export class AdminController {
         HttpStatus.BAD_REQUEST,
       );
     }
-    return this.adminService.approveJob(shopId, id, userId, parsed.data);
+    return this.adminService.approveJob(shopId, id, userId, parsed.data, role);
   }
 
   @Post("jobs/:id/reject")
@@ -188,6 +189,7 @@ export class AdminController {
   @Put("settings")
   async updateSettings(
     @CurrentUser("shopId") shopId: string,
+    @CurrentUser("role") role: string,
     @Body() body: any,
   ) {
     const parsed = updateSettingsSchema.safeParse(body);
@@ -198,7 +200,7 @@ export class AdminController {
         HttpStatus.BAD_REQUEST,
       );
     }
-    return this.adminService.updateSettings(shopId, parsed.data);
+    return this.adminService.updateSettings(shopId, parsed.data, role);
   }
 
   @Get("reports/daily")

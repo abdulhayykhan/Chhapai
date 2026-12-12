@@ -4,6 +4,7 @@ import {
   createJobSchema,
   authLoginSchema,
   rejectJobSchema,
+  updateSettingsSchema,
 } from "../src/schemas.js";
 import { ColorMode, PaperSize, Sides } from "../src/enums.js";
 
@@ -79,5 +80,20 @@ describe("Zod schemas", () => {
         password: "securePassword123",
       }).success,
     ).toBe(true);
+  });
+
+  it("validates paper size multipliers in settings", () => {
+    expect(
+      updateSettingsSchema.safeParse({
+        paperSizeMultiplierA3: 2,
+        paperSizeMultiplierLegal: 1.5,
+      }).success,
+    ).toBe(true);
+    expect(
+      updateSettingsSchema.safeParse({ paperSizeMultiplierA3: 0 }).success,
+    ).toBe(false);
+    expect(
+      updateSettingsSchema.safeParse({ paperSizeMultiplierLegal: 11 }).success,
+    ).toBe(false);
   });
 });

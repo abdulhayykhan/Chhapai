@@ -1,5 +1,7 @@
-import { Controller, Get } from "@nestjs/common";
+import { Controller, Get, HttpStatus } from "@nestjs/common";
+import { ErrorCode } from "@chhapai/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { AppException } from "../common/exceptions/app.exception.js";
 
 @Controller("health")
 export class HealthController {
@@ -7,16 +9,22 @@ export class HealthController {
 
   @Get()
   async check() {
-    let dbStatus = "ok";
     try {
       await this.prisma.$queryRaw`SELECT 1`;
     } catch {
-      dbStatus = "disconnected";
+      // Load balancers and uptime checks must see a failure status when
+      // the database is unreachable, not a 200 with a degraded body.
+      throw new AppException(
+        ErrorCode.SERVICE_UNAVAILABLE,
+        "Database is unavailable",
+        HttpStatus.SERVICE_UNAVAILABLE,
+        { db: "disconnected" },
+      );
     }
 
     return {
-      status: dbStatus === "ok" ? "ok" : "degraded",
-      db: dbStatus,
+      status: "ok",
+      db: "ok",
       version: "1.0.0",
       timestamp: new Date().toISOString(),
     };

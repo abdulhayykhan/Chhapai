@@ -13,10 +13,34 @@ export interface ParsedPageRange {
   pagesPerCopy: number;
 }
 
+// Page numbers must be plain unsigned decimal integers. This deliberately
+// rejects forms Number() would otherwise accept, such as "0x5" (hex),
+// "1e1" (exponent), "+5" (sign), "5.0" (fraction) and "" (empty).
+const DECIMAL_PAGE = /^\d+$/;
+
+function parsePageNumber(raw: string, segment: string): number {
+  const token = raw.trim();
+  if (!DECIMAL_PAGE.test(token) || token.length > 9) {
+    throw new InvalidPageRangeError(
+      `Page numbers must be plain decimal integers: ${segment}`,
+    );
+  }
+  const value = Number.parseInt(token, 10);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new InvalidPageRangeError(
+      `Page numbers must be positive integers: ${segment}`,
+    );
+  }
+  return value;
+}
+
 /**
  * Parses a page range string according to Section 8 of the PRD:
  * - Empty / null / undefined means all pages.
  * - Otherwise comma-separated pages or ranges (e.g. "1-3,5,8-10").
+ * - A single-page range such as "5-5" is valid and selects page 5.
+ * - Page numbers are plain decimal integers only (no hex, exponent,
+ *   sign or fraction forms).
  * - Must be 1-based, strictly ascending, no overlaps, within totalPages.
  * - Any violation throws InvalidPageRangeError.
  */
@@ -53,23 +77,12 @@ export function parsePageRange(
         throw new InvalidPageRangeError(`Malformed range: ${part}`);
       }
 
-      const start = Number(rangeParts[0].trim());
-      const end = Number(rangeParts[1].trim());
+      const start = parsePageNumber(rangeParts[0], part);
+      const end = parsePageNumber(rangeParts[1], part);
 
-      if (
-        !Number.isInteger(start) ||
-        !Number.isInteger(end) ||
-        start < 1 ||
-        end < 1
-      ) {
+      if (start > end) {
         throw new InvalidPageRangeError(
-          `Range values must be positive integers: ${part}`,
-        );
-      }
-
-      if (start >= end) {
-        throw new InvalidPageRangeError(
-          `Range start must be strictly less than end: ${part}`,
+          `Range start must not be greater than end: ${part}`,
         );
       }
 
@@ -90,10 +103,7 @@ export function parsePageRange(
       }
       lastPage = end;
     } else {
-      const page = Number(part);
-      if (!Number.isInteger(page) || page < 1) {
-        throw new InvalidPageRangeError(`Invalid page number: ${part}`);
-      }
+      const page = parsePageNumber(part, part);
 
       if (page > totalPages) {
         throw new InvalidPageRangeError(

@@ -129,4 +129,23 @@ describe("P0 security configuration", () => {
       { name: "default", ttl: 60000, limit: 100 },
     ]);
   });
+
+  it("refuses to seed in production without explicit confirmation", () => {
+    const strongPassword = `Aa1!${"x".repeat(16)}`;
+    const base = {
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/chhapai",
+      SEED_ADMIN_EMAIL: "owner@shop.pk",
+      SEED_ADMIN_PASSWORD: strongPassword,
+    };
+    expect(() =>
+      validateSeedConfig({ ...base, NODE_ENV: "production" }),
+    ).toThrow("SEED_ALLOW_PRODUCTION");
+    expect(
+      validateSeedConfig({
+        ...base,
+        NODE_ENV: "production",
+        SEED_ALLOW_PRODUCTION: "true",
+      }).adminEmail,
+    ).toBe("owner@shop.pk");
+  });
 });

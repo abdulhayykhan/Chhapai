@@ -9,6 +9,8 @@ import {
   parseCorsOrigins,
   requireJwtAccessSecret,
 } from "./common/security-config.js";
+import { resolveStorageConfig } from "./storage/storage.service.js";
+import { resolveConversionConfig } from "./conversion/conversion.service.js";
 
 async function bootstrap() {
   const logger = new Logger("Bootstrap");
@@ -32,6 +34,14 @@ async function bootstrap() {
   // required security configuration is absent or invalid.
   requireJwtAccessSecret(process.env.JWT_ACCESS_SECRET);
   parseCorsOrigins(process.env.CORS_ORIGINS);
+  // Fail before listening on unsafe or partial storage/conversion config
+  // (for example local disk in production without explicit opt-in).
+  resolveStorageConfig(process.env);
+  resolveConversionConfig(process.env);
+
+  // Graceful shutdown: on SIGTERM/SIGINT Nest closes the HTTP server and
+  // runs module destroy hooks, including the Prisma disconnect.
+  app.enableShutdownHooks();
 
   // Security Headers
   app.use(helmet());

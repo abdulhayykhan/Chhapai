@@ -28,6 +28,8 @@ describe("PublicService & Job Lifecycle (M2 Acceptance)", () => {
     rateBwDouble: 4.0,
     rateColorSingle: 30.0,
     rateColorDouble: 25.0,
+    paperSizeMultiplierA3: 2.0,
+    paperSizeMultiplierLegal: 1.5,
     maxFileMb: 25,
     maxPages: 200,
   };
@@ -95,6 +97,26 @@ describe("PublicService & Job Lifecycle (M2 Acceptance)", () => {
                 (j: any) => j.id === id,
               ) as any;
               if (job) Object.assign(job, data);
+              return Promise.resolve(job);
+            },
+            updateMany: ({ where, data }: any) => {
+              const job = Object.values(mockJobs).find(
+                (j: any) => j.id === where.id,
+              ) as any;
+              if (
+                job &&
+                (where.status === undefined || job.status === where.status)
+              ) {
+                Object.assign(job, data);
+                return Promise.resolve({ count: 1 });
+              }
+              return Promise.resolve({ count: 0 });
+            },
+            findUniqueOrThrow: ({ where: { id } }: any) => {
+              const job = Object.values(mockJobs).find(
+                (j: any) => j.id === id,
+              ) as any;
+              if (!job) throw new Error("Not found");
               return Promise.resolve(job);
             },
           },
@@ -288,5 +310,105 @@ describe("PublicService & Job Lifecycle (M2 Acceptance)", () => {
       job.publicToken,
     );
     expect(cancelled.status).toBe(JobStatus.CANCELLED);
+  });
+
+  it("rejects quote and job creation after the upload expires", async () => {
+    mockUploads["expired-upload"] = {
+      id: "expired-upload",
+      shopId: "shop-1",
+      fileKey: "expired.pdf",
+      originalName: "old.pdf",
+      pageCount: 5,
+      expiresAt: new Date(Date.now() - 60 * 1000),
+    };
+
+    await expect(
+      publicService.calculateQuote({
+        uploadId: "expired-upload",
+        copies: 1,
+        colorMode: ColorMode.BW,
+        sides: Sides.SINGLE,
+        paperSize: PaperSize.A4,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.UPLOAD_EXPIRED });
+
+    await expect(
+      publicService.createJob({
+        uploadId: "expired-upload",
+        customerName: "Late Customer",
+        copies: 1,
+        colorMode: ColorMode.BW,
+        sides: Sides.SINGLE,
+        paperSize: PaperSize.A4,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.UPLOAD_EXPIRED });
+  });
+
+  it("prices A3 and Legal paper with shop multipliers in quote and job", async () => {
+    const pdfFile = {
+      buffer: Buffer.from("%PDF-1.4 5 pages"),
+      originalname: "poster.pdf",
+      mimetype: "application/pdf",
+    } as any;
+    const upload = await publicService.handleUpload("main-branch", pdfFile);
+
+    const a3Quote = await publicService.calculateQuote({
+      uploadId: upload.uploadId,
+      copies: 1,
+      colorMode: ColorMode.BW,
+      sides: Sides.SINGLE,
+      paperSize: PaperSize.A3,
+    });
+    // 5 pages * 5 PKR * 2 = 50 PKR
+    expect(a3Quote.unitRate).toBe(10);
+    expect(a3Quote.paperSizeMultiplier).toBe(2);
+    expect(a3Quote.total).toBe(50);
+
+    const legalJob = await publicService.createJob({
+      uploadId: upload.uploadId,
+      customerName: "Legal Customer",
+      copies: 2,
+      colorMode: ColorMode.BW,
+      sides: Sides.SINGLE,
+      paperSize: PaperSize.LEGAL,
+    });
+    // 5 pages * 2 copies * 5 PKR * 1.5 = 75 PKR
+    expect(legalJob.total).toBe(75);
+  });
+
+  it("public shop response includes paper size multipliers", async () => {
+    const shop = await publicService.getShopBySlug("main-branch");
+    expect(shop.rates.paperSizeMultiplierA3).toBe(2);
+    expect(shop.rates.paperSizeMultiplierLegal).toBe(1.5);
+  });
+
+  it("public cancel loses the race against approval with 409", async () => {
+    const pdfFile = {
+      buffer: Buffer.from("%PDF-1.4 race"),
+      originalname: "race.pdf",
+      mimetype: "application/pdf",
+    } as any;
+    const upload = await publicService.handleUpload("main-branch", pdfFile);
+    const job = await publicService.createJob({
+      uploadId: upload.uploadId,
+      customerName: "Race Customer",
+      copies: 1,
+      colorMode: ColorMode.BW,
+      sides: Sides.SINGLE,
+      paperSize: PaperSize.A4,
+    });
+    // Staff approved it after the customer loaded the page: the stored
+    // job the service reads is still pending in this mock's snapshot
+    // copy, so simulate the race at the conditional update level.
+    const stored = mockJobs[upload.uploadId];
+    const originalTransaction = mockPrisma.$transaction;
+    mockPrisma.$transaction = async (fn: any) => {
+      stored.status = JobStatus.APPROVED;
+      return originalTransaction(fn);
+    };
+    await expect(
+      publicService.cancelJobByPublicToken(job.publicToken),
+    ).rejects.toMatchObject({ code: ErrorCode.INVALID_STATE_TRANSITION });
+    expect(stored.status).toBe(JobStatus.APPROVED);
   });
 });

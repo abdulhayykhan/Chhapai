@@ -86,6 +86,8 @@ export const updateSettingsSchema = z.object({
   rateBwDouble: z.number().min(0).optional(),
   rateColorSingle: z.number().min(0).optional(),
   rateColorDouble: z.number().min(0).optional(),
+  paperSizeMultiplierA3: z.number().min(0.01).max(10).optional(),
+  paperSizeMultiplierLegal: z.number().min(0.01).max(10).optional(),
   maxFileMb: z.number().int().min(1).max(50).optional(),
   maxPages: z.number().int().min(1).max(1000).optional(),
   retentionMinutes: z.number().int().min(5).max(1440).optional(),

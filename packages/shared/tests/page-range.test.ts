@@ -74,9 +74,37 @@ describe("parsePageRange", () => {
     expect(() => parsePageRange("-1,2", 10)).toThrow(InvalidPageRangeError);
   });
 
-  it("throws INVALID_PAGE_RANGE on start >= end", () => {
-    expect(() => parsePageRange("3-3", 10)).toThrow(InvalidPageRangeError);
+  it("accepts a single-page range such as 5-5", () => {
+    expect(parsePageRange("5-5", 10)).toEqual({
+      pages: [5],
+      pagesPerCopy: 1,
+    });
+    expect(parsePageRange("1-3,5-5,7", 10)).toEqual({
+      pages: [1, 2, 3, 5, 7],
+      pagesPerCopy: 5,
+    });
+  });
+
+  it("throws INVALID_PAGE_RANGE on start > end", () => {
     expect(() => parsePageRange("5-2", 10)).toThrow(InvalidPageRangeError);
+  });
+
+  it("rejects hex, exponent, signed and fractional page numbers", () => {
+    for (const bad of [
+      "0x5",
+      "0X5",
+      "1e1",
+      "1E1",
+      "+5",
+      "5.0",
+      "3-+5",
+      "0b101",
+      " 0x1 - 3 ",
+      "Infinity",
+      "NaN",
+    ]) {
+      expect(() => parsePageRange(bad, 20), bad).toThrow(InvalidPageRangeError);
+    }
   });
 
   it("throws INVALID_PAGE_RANGE on malformed strings", () => {

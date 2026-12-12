@@ -22,6 +22,20 @@ function containsPlaceholder(value: string): boolean {
 export function validateSeedConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): SeedConfig {
+  // Provisioning is explicit and operator-run only. In production it also
+  // requires an explicit confirmation flag so a stray seed run cannot
+  // create accounts on a live database.
+  if (
+    env.NODE_ENV?.trim() === "production" &&
+    env.SEED_ALLOW_PRODUCTION?.trim().toLowerCase() !== "true"
+  ) {
+    throw new Error(
+      "Refusing to seed with NODE_ENV=production. Set " +
+        "SEED_ALLOW_PRODUCTION=true only for an intentional first-time " +
+        "provisioning run.",
+    );
+  }
+
   const databaseUrl = env.DATABASE_URL?.trim();
   if (!databaseUrl || containsPlaceholder(databaseUrl)) {
     throw new Error(

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { AdminService } from "../src/admin/admin.service.js";
 import { CronService } from "../src/cron/cron.service.js";
-import { JobStatus, PaymentStatus, ErrorCode } from "@chhapai/shared";
+import { JobStatus, PaymentStatus, ErrorCode, UserRole } from "@chhapai/shared";
 import { AppException } from "../src/common/exceptions/app.exception.js";
 
 describe("AdminService & State Machine Actions (M3 Acceptance)", () => {
@@ -66,16 +66,23 @@ describe("AdminService & State Machine Actions (M3 Acceptance)", () => {
           }),
         findMany: vi.fn().mockResolvedValue([currentJob]),
         count: vi.fn().mockResolvedValue(1),
-        // Simulate atomic updateMany row-level lock
-        updateMany: vi
-          .fn()
-          .mockImplementation(({ where: { id, status }, data }: any) => {
-            if (id === currentJob.id && currentJob.status === status) {
-              Object.assign(currentJob, data);
-              return Promise.resolve({ count: 1 });
-            }
-            return Promise.resolve({ count: 0 });
-          }),
+        // Simulate atomic conditional updateMany: the row only changes
+        // when every condition in `where` still matches.
+        updateMany: vi.fn().mockImplementation(({ where, data }: any) => {
+          const matches =
+            where.id === currentJob.id &&
+            (where.shopId === undefined ||
+              where.shopId === currentJob.shopId) &&
+            (where.status === undefined ||
+              where.status === currentJob.status) &&
+            (where.paymentStatus === undefined ||
+              where.paymentStatus === currentJob.paymentStatus);
+          if (matches) {
+            Object.assign(currentJob, data);
+            return Promise.resolve({ count: 1 });
+          }
+          return Promise.resolve({ count: 0 });
+        }),
         update: vi.fn().mockImplementation(({ data }: any) => {
           Object.assign(currentJob, data);
           return Promise.resolve(currentJob);
@@ -118,6 +125,7 @@ describe("AdminService & State Machine Actions (M3 Acceptance)", () => {
         finalAmount: 45, // discounted
         markPaid: true,
       },
+      UserRole.OWNER,
     );
 
     expect(approved.status).toBe(JobStatus.APPROVED);
@@ -252,6 +260,148 @@ describe("AdminService & State Machine Actions (M3 Acceptance)", () => {
     expect(report.pagesPrinted.bw).toBe(10);
     expect(report.pagesPrinted.color).toBe(4);
     expect(report.revenue.paid).toBe(50);
-    expect(report.revenue.unpaid).toBe(110);
+    // Rejected job's 10 PKR is not collectible revenue.
+    expect(report.revenue.unpaid).toBe(100);
+    expect(report.revenue.total).toBe(150);
+  });
+
+  it("staff can approve at calculated price and mark paid, but cannot override price", async () => {
+    await expect(
+      adminService.approveJob(
+        "shop-1",
+        "job-1",
+        "staff-1",
+        { finalAmount: 10 },
+        UserRole.STAFF,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    expect(currentJob.status).toBe(JobStatus.PENDING_APPROVAL);
+
+    const approved = await adminService.approveJob(
+      "shop-1",
+      "job-1",
+      "staff-1",
+      { finalAmount: 50, markPaid: true },
+      UserRole.STAFF,
+    );
+    expect(approved.status).toBe(JobStatus.APPROVED);
+    expect(approved.finalAmount).toBe(50);
+    expect(approved.paymentStatus).toBe(PaymentStatus.PAID);
+  });
+
+  it("settings update is owner-only", async () => {
+    await expect(
+      adminService.updateSettings(
+        "shop-1",
+        { rateBwSingle: 1 },
+        UserRole.STAFF,
+      ),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+    await expect(
+      adminService.updateSettings("shop-1", { rateBwSingle: 1 }),
+    ).rejects.toMatchObject({ code: ErrorCode.FORBIDDEN });
+
+    const updated = await adminService.updateSettings(
+      "shop-1",
+      { paperSizeMultiplierA3: 2.5, paperSizeMultiplierLegal: 1.25 },
+      UserRole.OWNER,
+    );
+    expect(updated.paperSizeMultiplierA3).toBe(2.5);
+    expect(mockPrisma.shop.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ paperSizeMultiplierLegal: 1.25 }),
+      }),
+    );
+  });
+
+  it("lost race on approve returns 409 and writes no event", async () => {
+    // Another operator approves between our read and our conditional update.
+    const original = mockPrisma.printJob.updateMany.getMockImplementation();
+    mockPrisma.printJob.updateMany.mockImplementationOnce(async () => {
+      currentJob.status = JobStatus.APPROVED;
+      return { count: 0 };
+    });
+    await expect(
+      adminService.approveJob("shop-1", "job-1", "user-1", {}, UserRole.OWNER),
+    ).rejects.toMatchObject({
+      code: ErrorCode.INVALID_STATE_TRANSITION,
+    });
+    expect(mockPrisma.jobEvent.create).not.toHaveBeenCalled();
+    mockPrisma.printJob.updateMany.mockImplementation(original);
+  });
+
+  it("retry is only allowed from FAILED", async () => {
+    await expect(
+      adminService.retryJob("shop-1", "job-1", "user-1"),
+    ).rejects.toMatchObject({ code: ErrorCode.INVALID_STATE_TRANSITION });
+  });
+
+  it("markPaid is atomic and idempotent", async () => {
+    const first = await adminService.markPaid("shop-1", "job-1", "user-1");
+    expect(first.paymentStatus).toBe(PaymentStatus.PAID);
+    const second = await adminService.markPaid("shop-1", "job-1", "user-1");
+    expect(second.paymentStatus).toBe(PaymentStatus.PAID);
+    const paidEvents = mockPrisma.jobEvent.create.mock.calls.filter(
+      ([arg]: any[]) => arg.data.type === "PAID",
+    );
+    expect(paidEvents.length).toBe(1);
+  });
+
+  it("daily report uses Asia/Karachi boundaries and collectible unpaid only", async () => {
+    mockPrisma.printJob.findMany.mockResolvedValue([
+      {
+        status: JobStatus.PENDING_APPROVAL,
+        colorMode: "BW",
+        printedPages: 1,
+        finalAmount: 500,
+        paymentStatus: PaymentStatus.UNPAID,
+      },
+      {
+        status: JobStatus.APPROVED,
+        colorMode: "BW",
+        printedPages: 1,
+        finalAmount: 200,
+        paymentStatus: PaymentStatus.UNPAID,
+      },
+      {
+        status: JobStatus.CANCELLED,
+        colorMode: "BW",
+        printedPages: 1,
+        finalAmount: 300,
+        paymentStatus: PaymentStatus.PAID,
+      },
+      {
+        status: JobStatus.EXPIRED,
+        colorMode: "BW",
+        printedPages: 1,
+        finalAmount: 400,
+        paymentStatus: PaymentStatus.UNPAID,
+      },
+      {
+        status: JobStatus.COMPLETED,
+        colorMode: "BW",
+        printedPages: 2,
+        finalAmount: 100,
+        paymentStatus: PaymentStatus.PAID,
+      },
+    ]);
+
+    const report = await adminService.getDailyReport("shop-1", "2026-11-20");
+    const where = mockPrisma.printJob.findMany.mock.calls.at(-1)[0].where;
+    // Karachi is UTC+5: 2026-11-20 local starts 2026-11-19T19:00:00Z.
+    expect(where.createdAt.gte.toISOString()).toBe("2026-11-19T19:00:00.000Z");
+    expect(where.createdAt.lt.toISOString()).toBe("2026-11-20T19:00:00.000Z");
+    expect(report.date).toBe("2026-11-20");
+    expect(report.revenue.paid).toBe(100);
+    expect(report.revenue.unpaid).toBe(200);
+  });
+
+  it("daily report rejects malformed dates", async () => {
+    await expect(
+      adminService.getDailyReport("shop-1", "20-11-2026"),
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+    await expect(
+      adminService.getDailyReport("shop-1", "2026-02-30"),
+    ).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
   });
 });

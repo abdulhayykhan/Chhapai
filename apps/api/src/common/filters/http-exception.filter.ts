@@ -70,6 +70,21 @@ export class AllExceptionsFilter implements ExceptionFilter {
           status = HttpStatus.CONFLICT;
         } else if (code === ErrorCode.JOB_NOT_FOUND) {
           status = HttpStatus.NOT_FOUND;
+        } else if (code === ErrorCode.FORBIDDEN) {
+          status = HttpStatus.FORBIDDEN;
+        } else if (code === ErrorCode.UNAUTHORIZED) {
+          status = HttpStatus.UNAUTHORIZED;
+        } else if (code === ErrorCode.UPLOAD_EXPIRED) {
+          status = HttpStatus.GONE;
+        } else if (
+          code === ErrorCode.CONVERSION_BUSY ||
+          code === ErrorCode.SERVICE_UNAVAILABLE
+        ) {
+          status = HttpStatus.SERVICE_UNAVAILABLE;
+        } else if (code === ErrorCode.STORAGE_ERROR) {
+          status = HttpStatus.BAD_GATEWAY;
+        } else if (code === ErrorCode.FILE_TOO_LARGE) {
+          status = HttpStatus.PAYLOAD_TOO_LARGE;
         } else {
           status = HttpStatus.BAD_REQUEST;
         }

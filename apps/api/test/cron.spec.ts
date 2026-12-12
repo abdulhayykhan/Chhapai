@@ -26,10 +26,12 @@ describe("CronService Maintenance (PRD Section 5 B6)", () => {
       printJob: {
         findMany: vi.fn().mockResolvedValue([]),
         update: vi.fn().mockResolvedValue({}),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       upload: {
         findMany: vi.fn().mockResolvedValue([]),
         delete: vi.fn().mockResolvedValue({}),
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       jobEvent: {
         create: vi.fn().mockResolvedValue({}),
@@ -52,9 +54,12 @@ describe("CronService Maintenance (PRD Section 5 B6)", () => {
 
     await cronService.handleStalePrintingJobs();
 
-    expect(mockPrisma.printJob.update).toHaveBeenCalledWith(
+    expect(mockPrisma.printJob.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "stale-job-1" },
+        where: expect.objectContaining({
+          id: "stale-job-1",
+          status: JobStatus.PRINTING,
+        }),
         data: expect.objectContaining({
           status: JobStatus.FAILED,
           failReason: "print worker timeout",
@@ -76,8 +81,8 @@ describe("CronService Maintenance (PRD Section 5 B6)", () => {
     await cronService.deleteOrphanUploads();
 
     expect(mockStorage.delete).toHaveBeenCalledWith("orphan.pdf");
-    expect(mockPrisma.upload.delete).toHaveBeenCalledWith({
-      where: { id: "upload-orphan-1" },
+    expect(mockPrisma.upload.deleteMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "upload-orphan-1", job: null }),
     });
   });
 
@@ -98,13 +103,70 @@ describe("CronService Maintenance (PRD Section 5 B6)", () => {
     await cronService.cleanupExpiredFiles();
 
     expect(mockStorage.delete).toHaveBeenCalledWith("done.pdf");
-    expect(mockPrisma.printJob.update).toHaveBeenCalledWith(
+    expect(mockPrisma.printJob.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "completed-job-1" },
+        where: expect.objectContaining({
+          id: "completed-job-1",
+          fileDeletedAt: null,
+        }),
         data: expect.objectContaining({
           fileDeletedAt: expect.any(Date),
         }),
       }),
     );
+  });
+
+  it("does not delete FAILED job files while retry is possible", async () => {
+    await cronService.cleanupExpiredFiles();
+    const where = mockPrisma.printJob.findMany.mock.calls.at(-1)[0].where;
+    expect(where.status.in).not.toContain(JobStatus.FAILED);
+    expect(where.status.in).toEqual(
+      expect.arrayContaining([
+        JobStatus.COMPLETED,
+        JobStatus.REJECTED,
+        JobStatus.CANCELLED,
+        JobStatus.EXPIRED,
+      ]),
+    );
+  });
+
+  it("expire uses a conditional transition and skips lost races", async () => {
+    const job = {
+      id: "pending-old",
+      shopId: "shop-1",
+      status: JobStatus.PENDING_APPROVAL,
+      createdAt: new Date(Date.now() - 48 * 60 * 60 * 1000),
+    };
+    mockPrisma.printJob.findMany.mockResolvedValue([job]);
+    mockPrisma.printJob.updateMany.mockResolvedValue({ count: 0 });
+
+    await cronService.expireOldPendingJobs();
+
+    expect(mockPrisma.printJob.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "pending-old",
+          status: JobStatus.PENDING_APPROVAL,
+        }),
+        data: expect.objectContaining({ status: JobStatus.EXPIRED }),
+      }),
+    );
+    expect(mockPrisma.jobEvent.create).not.toHaveBeenCalled();
+    expect(mockGateway.emitJobUpdated).not.toHaveBeenCalled();
+  });
+
+  it("orphan cleanup does not delete the file when the row was claimed by a job", async () => {
+    mockPrisma.upload.findMany.mockResolvedValue([
+      {
+        id: "upload-raced",
+        fileKey: "raced.pdf",
+        createdAt: new Date(Date.now() - 70 * 60 * 1000),
+      },
+    ]);
+    mockPrisma.upload.deleteMany.mockResolvedValue({ count: 0 });
+
+    await cronService.deleteOrphanUploads();
+
+    expect(mockStorage.delete).not.toHaveBeenCalled();
   });
 });

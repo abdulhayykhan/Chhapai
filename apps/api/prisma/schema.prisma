@@ -59,6 +59,8 @@ model Shop {
   rateBwDouble       Decimal     @default(4) @db.Decimal(8, 2)
   rateColorSingle    Decimal     @default(30) @db.Decimal(8, 2)
   rateColorDouble    Decimal     @default(25) @db.Decimal(8, 2)
+  paperSizeMultiplierA3    Decimal @default(2.00) @db.Decimal(8, 2)
+  paperSizeMultiplierLegal Decimal @default(1.50) @db.Decimal(8, 2)
   maxFileMb          Int         @default(25)
   maxPages           Int         @default(200)
   retentionMinutes   Int         @default(60)
