@@ -92,7 +92,7 @@ This document records all architectural decisions, especially where requirements
 
 - **Date:** 2026-11-21
 - **Context:** Free cloud hosting platforms (such as Render) enforce a 15-minute inactivity spin-down, causing 40-50 second cold starts and frequent WebSocket dropouts for walk-in print shop customers. Requiring a shopkeeper to manually run local servers or terminal commands every morning introduces friction and operational risk. Furthermore, small retail print shops in Pakistan operate on slim margins and cannot justify monthly VPS hosting fees.
-- **Decision:** 
+- **Decision:**
   1. **All-in-One Standalone Desktop Installer:** Packaging is orchestrated via `scripts/bundle-api.mjs` and `electron-builder`:
      - Uses `pnpm --filter @chhapai/api --prod deploy` to stage a clean production bundle of the NestJS API into `apps/desktop/resources/api`.
      - Detects and injects the native Windows Prisma query engine (`query_engine-windows.dll.node`) and `@prisma/client` runtime from the monorepo pnpm store into the staged bundle.
@@ -105,4 +105,13 @@ This document records all architectural decisions, especially where requirements
   3. **Cloud-Managed Supabase Database (`ap-south-1`):** The embedded API connects directly to Supabase cloud PostgreSQL using standard IPv4 connection pooling, ensuring customer uploads and order states persist reliably in the cloud.
   4. **Public Customer Portal on Vercel:** The mobile customer web app (`apps/web`) is deployed directly to Vercel (`https://chhapai-web.vercel.app`), delivering 24/7 global availability, edge speed, and zero cold starts at $0 cost.
   5. **Clean Process Lifecycle:** When the desktop app is minimized, it retreats to the Windows system tray while keeping the embedded API and print queue running. When the user exits the application, all spawned child processes terminate cleanly.
-- **Rationale:** Delivers a 100% free, zero-maintenance, zero-config operational model for the shopkeeper—single installer, zero terminal windows, no monthly server bills, and instant responses for walk-in customers.
+- **Rationale:** Delivers a 100% free, zero-maintenance, zero-config operational model for the shopkeeper, single installer, zero terminal windows, no monthly server bills, and instant responses for walk-in customers.
+
+---
+
+## Decision 010: Required Secrets and Explicit Security Configuration
+
+- **Date:** 2026-12-12
+- **Decision:** The API and embedded desktop server must fail clearly when `DATABASE_URL` is missing. `JWT_ACCESS_SECRET` must be a unique random value of at least 32 characters, supplied through the environment or generated per desktop install and stored encrypted with Electron `safeStorage`. Seed admin credentials must be supplied explicitly and meet the strong password rule. CORS uses an explicit origin allowlist and rejects wildcard origins. Uploads have a hard 50 MB limit before full in-memory loading, and restrictive throttles apply only to login, upload, and job creation routes.
+- **Rationale:** Known defaults and bundled credentials would allow account or database compromise. Failing at startup is safer than silently falling back to a public value.
+- **Remaining blockers:** Any previously exposed database credential still requires rotation, Git history cleanup, and old release replacement. The portal-to-API route and shared object storage also remain open.

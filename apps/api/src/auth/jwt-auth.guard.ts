@@ -8,6 +8,7 @@ import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
 import { ErrorCode } from "@chhapai/shared";
 import { AppException } from "../common/exceptions/app.exception.js";
+import { requireJwtAccessSecret } from "../common/security-config.js";
 import { JwtPayload } from "./auth.service.js";
 
 @Injectable()
@@ -18,9 +19,9 @@ export class JwtAuthGuard implements CanActivate {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
   ) {
-    this.accessSecret =
-      this.config.get<string>("JWT_ACCESS_SECRET") ||
-      "REDACTED";
+    this.accessSecret = requireJwtAccessSecret(
+      this.config.get<string>("JWT_ACCESS_SECRET"),
+    );
   }
 
   canActivate(context: ExecutionContext): boolean {

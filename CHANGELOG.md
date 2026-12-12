@@ -8,6 +8,15 @@ Project created and maintained by [Abdul Hayy Khan](https://abdulhayykhan.dev).
 
 ---
 
+## [Unreleased]
+
+### Security
+
+- Removed bundled and default database, JWT, and admin credentials. `DATABASE_URL`, a strong `JWT_ACCESS_SECRET`, and explicit seed admin credentials are now required where applicable.
+- The desktop embedded API no longer writes secrets to a generated `.env` file. It can generate a per-install JWT secret and store it encrypted with Electron `safeStorage`.
+- Replaced wildcard CORS with an explicit origin allowlist, added a hard 50 MB upload limit, and scoped restrictive throttles to login, upload, and job creation routes.
+- Chhapai remains pilot-stage and is not production-ready until exposed credentials are rotated, old releases and Git history are cleaned, the portal-to-API route is provisioned, shared object storage is added, and a real shop pilot passes.
+
 ## [1.0.0] - 2026-11-21
 
 ### Initial Stable Release
@@ -17,6 +26,7 @@ Chhapai is an open-source, self-service walk-in printing system purpose-built fo
 ### Added
 
 #### Customer Web Portal (`apps/web`)
+
 - Mobile-optimized walk-in customer portal deployed on Vercel (`https://chhapai-web.vercel.app`).
 - Zero-friction QR scan entry point routing customers directly to shop-specific landing pages (`/s/:slug`).
 - Multi-format file uploader supporting `.pdf`, `.docx`, `.xlsx`, `.pptx`, `.jpg`, and `.png` with client-side validation up to 50 MB.
@@ -26,6 +36,7 @@ Chhapai is an open-source, self-service walk-in printing system purpose-built fo
 - WhatsApp direct support link and automated order summary.
 
 #### Desktop Counter Application (`apps/desktop`)
+
 - Standalone Electron 31 Windows application with NSIS installer (`Chhapai Setup 1.0.0.exe`).
 - Embedded All-in-One Backend Architecture: Bundled complete NestJS backend API, native Windows Prisma query engine DLL, and production dependencies directly inside the Windows distribution (`resources/api`).
 - Zero-Configuration Background Server: Automatically spawns the embedded backend API on port 3001 using Electron's internal Node engine (`ELECTRON_RUN_AS_NODE: 1`), eliminating any requirement for Node.js, Git, or terminal execution on the shop counter PC.
@@ -40,6 +51,7 @@ Chhapai is an open-source, self-service walk-in printing system purpose-built fo
 - Counter QR Code Poster generator with 1-click PNG/SVG download and direct A4 poster printing.
 
 #### Backend REST API & Realtime Gateway (`apps/api`)
+
 - NestJS 10 backend running with TypeScript strict mode.
 - PostgreSQL persistence managed via Prisma ORM 5 with connection pooling.
 - Dual JWT authentication architecture (15-minute access token, 7-day sliding refresh token in HTTP-only cookies).
@@ -50,12 +62,14 @@ Chhapai is an open-source, self-service walk-in printing system purpose-built fo
 - Headless LibreOffice and Sharp conversion pipeline converting uploaded Office documents and images into standardized A4 PDF files.
 
 #### Shared Core Engine (`packages/shared`)
+
 - Deterministic paisa arithmetic library eliminating floating-point rounding errors across quote generation and counter billing.
 - Unified Zod schemas validating upload metadata, print options, page ranges, and authentication payloads.
 - Finite state-machine transitions enforcing print job progression (`UPLOADED` -> `PENDING_REVIEW` -> `APPROVED` -> `PRINTING` -> `COMPLETED` / `FAILED` / `CANCELLED`).
 - Standardized Roman Urdu i18n dictionary.
 
 #### Testing & Quality Assurance
+
 - Complete QA pyramid with 70 automated tests covering unit, integration, and E2E requirements.
 - 28 unit tests in `packages/shared` validating paisa math, page-range parser, and Zod schemas.
 - 27 integration tests in `apps/api` validating auth lockout, rate limits, atomic claiming, and file lifecycle.
@@ -63,12 +77,14 @@ Chhapai is an open-source, self-service walk-in printing system purpose-built fo
 - Mobile viewport Playwright E2E suite verifying customer flow from QR scan landing to token generation.
 
 #### Deployment & Infrastructure
+
 - Multi-container Docker Compose configuration with Caddy automatic TLS reverse proxy.
 - Supabase cloud PostgreSQL database integration.
 - Automated nightly PostgreSQL database backup script with 7-day rolling retention.
 - GitHub Actions CI/CD workflow building and publishing Windows NSIS installers.
 
 ### Fixed
+
 - Fixed counter login "Failed to fetch" error by synchronizing default API port across all desktop components to 3001 and embedding the NestJS API directly into the standalone Windows installer.
 - Fixed database pooler connection configuration for cloud PostgreSQL instances.
 - Resolved race conditions in multi-terminal print job claiming with conditional SQL updates.

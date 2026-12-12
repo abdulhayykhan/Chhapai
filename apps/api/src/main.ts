@@ -4,17 +4,34 @@ import { Logger } from "@nestjs/common";
 import helmet from "helmet";
 import { AppModule } from "./app.module.js";
 import { AllExceptionsFilter } from "./common/filters/http-exception.filter.js";
+import {
+  isCorsOriginAllowed,
+  parseCorsOrigins,
+  requireJwtAccessSecret,
+} from "./common/security-config.js";
 
 async function bootstrap() {
   const logger = new Logger("Bootstrap");
   const app = await NestFactory.create(AppModule, {
     cors: {
-      origin: process.env.CORS_ORIGINS
-        ? process.env.CORS_ORIGINS.split(",")
-        : "*",
+      origin: (
+        origin: string | undefined,
+        callback: (error: Error | null, allow?: boolean) => void,
+      ) => {
+        try {
+          callback(null, isCorsOriginAllowed(origin));
+        } catch (error) {
+          callback(error as Error, false);
+        }
+      },
       credentials: true,
     },
   });
+
+  // ConfigModule has loaded .env by this point. Fail before listening when
+  // required security configuration is absent or invalid.
+  requireJwtAccessSecret(process.env.JWT_ACCESS_SECRET);
+  parseCorsOrigins(process.env.CORS_ORIGINS);
 
   // Security Headers
   app.use(helmet());

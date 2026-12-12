@@ -18,7 +18,7 @@ import { ErrorCode } from "@chhapai/shared";
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
-  @Throttle({ login: { limit: 5, ttl: 60000 } })
+  @Throttle({ default: { limit: 5, ttl: 60000 } })
   @Post("login")
   @HttpCode(HttpStatus.OK)
   async login(@Body() body: any) {

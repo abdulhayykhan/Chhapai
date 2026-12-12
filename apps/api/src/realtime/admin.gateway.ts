@@ -9,11 +9,24 @@ import { Logger } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { ConfigService } from "@nestjs/config";
 import { JwtPayload } from "../auth/auth.service.js";
+import {
+  isCorsOriginAllowed,
+  requireJwtAccessSecret,
+} from "../common/security-config.js";
 
 @WebSocketGateway({
   namespace: "/admin",
   cors: {
-    origin: "*",
+    origin: (
+      origin: string | undefined,
+      callback: (error: Error | null, allow?: boolean) => void,
+    ) => {
+      try {
+        callback(null, isCorsOriginAllowed(origin));
+      } catch (error) {
+        callback(error as Error, false);
+      }
+    },
     credentials: true,
   },
 })
@@ -28,9 +41,9 @@ export class AdminGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
   ) {
-    this.accessSecret =
-      this.config.get<string>("JWT_ACCESS_SECRET") ||
-      "REDACTED";
+    this.accessSecret = requireJwtAccessSecret(
+      this.config.get<string>("JWT_ACCESS_SECRET"),
+    );
   }
 
   async handleConnection(client: Socket) {

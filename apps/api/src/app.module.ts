@@ -13,6 +13,7 @@ import { HealthModule } from "./health/health.module.js";
 import { RealtimeModule } from "./realtime/realtime.module.js";
 import { AdminModule } from "./admin/admin.module.js";
 import { CronModule } from "./cron/cron.module.js";
+import { THROTTLER_OPTIONS } from "./common/security-config.js";
 
 @Module({
   imports: [
@@ -20,28 +21,7 @@ import { CronModule } from "./cron/cron.module.js";
       isGlobal: true,
       envFilePath: [".env", "../../.env"],
     }),
-    ThrottlerModule.forRoot([
-      {
-        name: "default",
-        ttl: 60000,
-        limit: 100,
-      },
-      {
-        name: "login",
-        ttl: 60000,
-        limit: 5,
-      },
-      {
-        name: "uploads",
-        ttl: 3600000,
-        limit: 10,
-      },
-      {
-        name: "jobs",
-        ttl: 3600000,
-        limit: 20,
-      },
-    ]),
+    ThrottlerModule.forRoot([...THROTTLER_OPTIONS]),
     ScheduleModule.forRoot(),
     PrismaModule,
     StorageModule,

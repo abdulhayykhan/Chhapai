@@ -1,7 +1,8 @@
-# Chhapai (چھپائی) — Production Deployment & Setup Guide
+# Chhapai (چھپائی): Production Deployment & Setup Guide
 
 Yeh document **Chhapai** system ke do mukhtalif deployment models ki tafseelat faraham karta hai:
-1. **Mode 1 (100% Free Zero-Cost Model - Recommended):** Customer portal Vercel par, database Supabase free cloud par, aur shop counter par standalone All-in-One Windows installer (`Chhapai Setup 1.0.0.exe`) jisme backend API khud embedded hai (bila kisi monthly server kharche ke).
+
+1. **Mode 1 (Low-Cost Embedded Model, pilot stage):** Customer portal Vercel par, database Supabase cloud par, aur shop counter par Windows installer jisme backend API embedded hai. Installer mein database credential nahi hota. `DATABASE_URL` environment se dena lazmi hai, aur customer portal se shop API tak reliable public route abhi alag se provision karna hoga.
 2. **Mode 2 (Self-Hosted Linux VPS Model):** Agar dukan ka apna dedicated Ubuntu VPS server ho to Docker Compose aur Caddy ke zariye complete self-hosted setup.
 
 ---
@@ -79,12 +80,11 @@ ACME_EMAIL=owner@yourshop.pk
 
 # Database (PostgreSQL 16)
 POSTGRES_USER=chhapai
-POSTGRES_PASSWORD=AikBohatMazbootPassword987!
+POSTGRES_PASSWORD=REDACTED
 POSTGRES_DB=chhapai_production
 
 # JWT Secrets (Kam az kam 32 characters lambe random strings)
 JWT_ACCESS_SECRET=REDACTED
-JWT_REFRESH_SECRET=REDACTED
 
 # Web & API URLs
 PUBLIC_WEB_URL=https://yourshop.pk
@@ -98,7 +98,7 @@ TZ=Asia/Karachi
 # Initial Shop & Owner Seed
 SEED_SHOP_SLUG=default
 SEED_SHOP_NAME=Chhapai Print Shop
-SEED_ADMIN_EMAIL=admin@yourshop.pk
+SEED_ADMIN_EMAIL=REPLACE_WITH_OWNER_EMAIL
 SEED_ADMIN_PASSWORD=REDACTED
 ```
 
@@ -129,7 +129,7 @@ docker compose -f docker/docker-compose.yml exec api pnpm --filter @chhapai/api 
 ### Healthcheck Verify Karein:
 
 ```bash
-curl -f https://api.yourshop.pk/api/v1/health
+curl -f https://api.yourshop.pk/health
 # Jawab: {"status":"ok","info":{"database":{"status":"up"}}}
 ```
 
@@ -160,16 +160,16 @@ Chhapai v1.0.0+ me shop counter PC ke liye **Standalone All-in-One Installer** (
 1. **Installer Download Karein:**
    - GitHub Releases page se `Chhapai Setup 1.0.0.exe` download karein:
      `https://github.com/abdulhayykhan/Chhapai/releases/tag/v1.0.0`
-   - *(Agar khud compile karna ho to root directory se `pnpm --filter @chhapai/desktop package` run karein)*.
+   - _(Agar khud compile karna ho to root directory se `pnpm --filter @chhapai/desktop package` run karein)_.
 
 2. **Installation & Automatic Background Server:**
    - `Chhapai Setup 1.0.0.exe` par double-click karein. Yeh desktop aur Start Menu shortcut bana dega.
-   - Jaise hi aap app open karenge, Electron ka internal server manager check karega ke port 3001 active hai ya nahi. Agar active nahi hoga to embedded NestJS backend API background me khamoshi se start hojayegi aur Supabase cloud PostgreSQL database se connect hojayegi.
+   - App launch se pehle `DATABASE_URL` environment variable set karein. Is ke baghair embedded API start nahi hogi aur installer koi default database credential use nahi karega.
+   - `JWT_ACCESS_SECRET` environment se diya ja sakta hai. Agar na diya jaye to desktop per-install random secret generate karke Electron `safeStorage` se encrypted store karega.
+   - Jaise hi aap app open karenge, Electron ka internal server manager check karega ke port 3001 active hai ya nahi. Agar active nahi hoga to embedded NestJS backend API background mein start hojayegi aur `DATABASE_URL` wale PostgreSQL database se connect hojayegi.
 
 3. **Login Karein:**
-   - Default Administrator Credentials:
-     - **Email:** `admin@chhapai.com`
-     - **Password:** `REDACTED`
+   - Administrator credentials default nahi hote. Seed ke waqt jo `SEED_ADMIN_EMAIL` aur strong `SEED_ADMIN_PASSWORD` set kiye thay, wohi use karein.
      - **Server URL:** `http://localhost:3001` (Yeh pehle se set hota hai, kisi change ki zaroorat nahi).
    - "Login Karein" button dabayein.
 

@@ -18,6 +18,7 @@ import {
   ErrorCode,
 } from "@chhapai/shared";
 import { AppException } from "../common/exceptions/app.exception.js";
+import { UPLOAD_LIMITS } from "../common/security-config.js";
 
 @Controller("public")
 export class PublicController {
@@ -28,9 +29,9 @@ export class PublicController {
     return this.publicService.getShopBySlug(slug);
   }
 
-  @Throttle({ uploads: { limit: 10, ttl: 3600000 } })
+  @Throttle({ default: { limit: 10, ttl: 3600000 } })
   @Post("shops/:slug/uploads")
-  @UseInterceptors(FileInterceptor("file"))
+  @UseInterceptors(FileInterceptor("file", { limits: UPLOAD_LIMITS }))
   @HttpCode(HttpStatus.OK)
   async uploadFile(
     @Param("slug") slug: string,
@@ -57,7 +58,7 @@ export class PublicController {
     return this.publicService.calculateQuote(parsed.data);
   }
 
-  @Throttle({ jobs: { limit: 20, ttl: 3600000 } })
+  @Throttle({ default: { limit: 20, ttl: 3600000 } })
   @Post("jobs")
   @HttpCode(HttpStatus.OK)
   async createJob(@Body() body: any) {

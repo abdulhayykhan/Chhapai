@@ -1,4 +1,4 @@
-version: '3.8'
+version: "3.8"
 
 services:
   db:
@@ -6,12 +6,16 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-chhapai}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chhapai_secret_pw}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-chhapai_db}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-chhapai} -d ${POSTGRES_DB:-chhapai_db}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-chhapai} -d ${POSTGRES_DB:-chhapai_db}",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -29,17 +33,16 @@ services:
     environment:
       NODE_ENV: production
       PORT: 4000
-      DATABASE_URL: postgresql://${POSTGRES_USER:-chhapai}:${POSTGRES_PASSWORD:-chhapai_secret_pw}@db:5432/${POSTGRES_DB:-chhapai_db}?schema=public
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-REDACTED}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-REDACTED}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-chhapai}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-chhapai_db}?schema=public
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
       PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-https://${DOMAIN:-localhost}}
       CORS_ORIGINS: ${CORS_ORIGINS:-https://${DOMAIN:-localhost},https://www.${DOMAIN:-localhost}}
       STORAGE_PATH: /data/files
       TZ: Asia/Karachi
       SEED_SHOP_SLUG: ${SEED_SHOP_SLUG:-default}
       SEED_SHOP_NAME: ${SEED_SHOP_NAME:-Chhapai Print Shop}
-      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@chhapai.pk}
-      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-REDACTED}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:?Set SEED_ADMIN_EMAIL in .env}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:?Set SEED_ADMIN_PASSWORD in .env}
     volumes:
       - files_data:/data/files
     networks:

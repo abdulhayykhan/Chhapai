@@ -35,17 +35,26 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const res = exception.getResponse();
 
       if (typeof res === "string") {
-        message = res;
+        code = status === 413 ? ErrorCode.FILE_TOO_LARGE : code;
+        message =
+          status === 413
+            ? "File is too large. The maximum upload size is 50 MB."
+            : res;
       } else if (typeof res === "object" && res !== null) {
         const resObj = res as Record<string, unknown>;
         code =
           (resObj.code as string) ||
           (status === 401
             ? ErrorCode.UNAUTHORIZED
-            : status === 429
-              ? ErrorCode.RATE_LIMITED
-              : ErrorCode.VALIDATION_ERROR);
-        message = (resObj.message as string) || exception.message;
+            : status === 413
+              ? ErrorCode.FILE_TOO_LARGE
+              : status === 429
+                ? ErrorCode.RATE_LIMITED
+                : ErrorCode.VALIDATION_ERROR);
+        message =
+          status === 413
+            ? "File is too large. The maximum upload size is 50 MB."
+            : (resObj.message as string) || exception.message;
         details = resObj.details || resObj.error || undefined;
       }
     } else if (

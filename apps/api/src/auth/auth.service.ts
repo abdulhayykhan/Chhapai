@@ -7,6 +7,7 @@ import { nanoid } from "nanoid";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { ErrorCode } from "@chhapai/shared";
 import { AppException } from "../common/exceptions/app.exception.js";
+import { requireJwtAccessSecret } from "../common/security-config.js";
 
 export interface JwtPayload {
   sub: string;
@@ -18,19 +19,15 @@ export interface JwtPayload {
 @Injectable()
 export class AuthService {
   private readonly accessSecret: string;
-  private readonly refreshSecret: string;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
   ) {
-    this.accessSecret =
-      this.config.get<string>("JWT_ACCESS_SECRET") ||
-      "REDACTED";
-    this.refreshSecret =
-      this.config.get<string>("JWT_REFRESH_SECRET") ||
-      "REDACTED";
+    this.accessSecret = requireJwtAccessSecret(
+      this.config.get<string>("JWT_ACCESS_SECRET"),
+    );
   }
 
   private hashToken(token: string): string {

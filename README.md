@@ -7,7 +7,7 @@ Architected and developed by [Abdul Hayy Khan](https://abdulhayykhan.dev).
 
 [![Live Web Application](https://img.shields.io/badge/Customer_Portal-chhapai--web.vercel.app-1D4ED8?style=for-the-badge&logo=vercel&logoColor=white)](https://chhapai-web.vercel.app)
 [![Windows Installer](https://img.shields.io/badge/Windows_Desktop_Installer-v1.0.0_Release-0284C7?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/abdulhayykhan/Chhapai/releases/tag/v1.0.0)
-[![Automated Verification](https://img.shields.io/badge/Automated_Tests-70%2F70_Passing-16A34A?style=for-the-badge)](https://github.com/abdulhayykhan/Chhapai/actions)
+[![Automated Verification](https://img.shields.io/badge/Automated_Tests-Vitest_And_Playwright-16A34A?style=for-the-badge)](https://github.com/abdulhayykhan/Chhapai/actions)
 [![License](https://img.shields.io/badge/License-MIT-0F172A?style=for-the-badge)](LICENSE)
 [![Author](https://img.shields.io/badge/Developer-Abdul_Hayy_Khan-4338CA?style=for-the-badge)](https://abdulhayykhan.dev)
 
@@ -37,7 +37,7 @@ Architected and developed by [Abdul Hayy Khan](https://abdulhayykhan.dev).
   - [Hardware Silent Spooler Engine (`SumatraPDF`)](#55-hardware-silent-spooler-engine-sumatrapdf)
 - [6. Zero-Cost Free Operational Model](#6-zero-cost-free-operational-model)
 - [7. Monorepo Organization](#7-monorepo-organization)
-- [8. Automated Testing Pyramid (70/70)](#8-automated-testing-pyramid-7070)
+- [8. Automated Testing](#8-automated-testing)
 - [9. Setup & Development Guide](#9-setup--development-guide)
 - [10. Packaging & Windows Release Workflow](#10-packaging--windows-release-workflow)
 - [11. Architectural Decision Records (ADRs)](#11-architectural-decision-records-adrs)
@@ -55,10 +55,10 @@ Chhapai replaces this manual chaos with a friction-free, zero-install customer e
 
 1. Customer Mobile Experience: Customers scan a counter QR code, upload documents directly from their mobile browser, configure page selections and color options, inspect an exact quote calculated in Pakistani Rupees (PKR), and receive an automated short token (such as `#042`).
 2. Shopkeeper Desktop Terminal: An Electron-based desktop application monitors the queue via persistent real-time WebSockets. When a customer submits a job, the counter terminal sounds an audible chime, brings the preview forward, and upon verification, silently dispatches the job directly to the designated physical printer using an embedded SumatraPDF binary without invoking Windows print dialogs.
-3. 100% Free Operational Model: Designed for zero monthly server overhead by combining Supabase cloud PostgreSQL, Vercel edge deployment for the customer interface, and an embedded zero-click background server manager inside the desktop app that eliminates cloud server fees and cold-start latencies.
+3. Low-Cost Operational Model (Work in Progress): The design combines Supabase cloud PostgreSQL, Vercel deployment for the customer interface, and an embedded background server manager inside the desktop app. A reliable public route from the customer portal to the shop API and shared object storage are still required before this model can be treated as complete.
 
 > [!NOTE]
-> Chhapai is production-ready, featuring 70/70 passing automated tests across unit, integration, and Playwright mobile viewport end-to-end suites.
+> Chhapai is a pilot-stage project and is not production-ready yet. P0 security configuration has been hardened, but credential rotation for any previously exposed database password, a reliable portal-to-API route, shared object storage, and a real shop pilot remain required.
 
 ---
 
@@ -89,7 +89,7 @@ Chhapai eliminates these bottlenecks through four dedicated engineering interven
 
 - Zero-Install Mobile Portal: Operates completely inside mobile web browsers (Safari, Chrome) via QR code scan. No account creation, app download, or phone number authentication is required for basic walk-in usage.
 - Roman Urdu Vernacular Interface: Built specifically for local comprehension in Pakistan, using Roman Urdu terminology (`File Upload Karein`, `Black & White`, `Copies Ki Tadaad`, `Kul Raqam`) formatted Left-to-Right (LTR) for natural interaction.
-- Automated Document Ingestion and Conversion: Headless conversion running in a secure, macro-disabled sandbox converts DOCX, XLSX, PPTX, and image formats into standardized PDF files while strictly counting pages for pricing.
+- Automated Document Ingestion and Conversion: Headless conversion converts DOCX, XLSX, PPTX, and image formats into standardized PDF files while strictly counting pages for pricing.
 - Deterministic Silent Print Spooling: An embedded SumatraPDF worker automatically claims approved print jobs, sets hardware duplex and copy flags, routes monochrome jobs to black-and-white printers and multi-color jobs to designated color printers, and delivers silent output with zero human dialog interaction.
 
 ---
@@ -149,19 +149,19 @@ Chhapai is architected as an integrated TypeScript monorepo managed with pnpm wo
 
 ## 4. Complete Technology Stack Matrix
 
-| Architectural Layer | Technology | Version | Rationale & Responsibility |
-| :--- | :--- | :--- | :--- |
-| Workspace Tooling | pnpm | 12.x / 9.x | Monorepo package linking, deterministic lockfiles, rapid parallel build caching. |
-| Typing & Contracts | TypeScript | 5.7+ | Shared static typing across backend endpoints, database entities, and client interfaces. |
-| Schema Validation | Zod | 3.24+ | Single source of truth for runtime validation in shared DTOs, API inputs, and web forms. |
-| Customer Web Portal | Next.js (App Router) | 14.2+ | Mobile-first server-side rendering, instant page transitions, Tailwind CSS utility styling. |
-| Administrative API | NestJS | 10.4+ | Structured dependency injection, modular controllers, Throttler rate limiting, WebSockets. |
-| Database & ORM | PostgreSQL + Prisma | 16 / 5.22+ | Relational integrity, atomic row-level claim queries, type-safe database access client. |
-| Real-Time Events | Socket.IO | 4.8+ | Low-latency duplex event transport for real-time counter queue synchronization. |
-| Desktop Container | Electron | 31.7+ | Desktop integration, process isolation, background API spawning, Windows notifications. |
-| Silent Spooling | SumatraPDF (pdf-to-printer) | 3.5+ | Portable, driver-agnostic silent printing bypassing Windows GUI print setup prompts. |
-| Unit Test Runner | Vitest | 2.1+ | High-speed ESM unit test execution with zero-configuration TypeScript support. |
-| Mobile E2E Runner | Playwright | 1.49+ | Mobile viewport Chromium automation verifying the end-to-end customer journey. |
+| Architectural Layer | Technology                  | Version    | Rationale & Responsibility                                                                  |
+| :------------------ | :-------------------------- | :--------- | :------------------------------------------------------------------------------------------ |
+| Workspace Tooling   | pnpm                        | 12.x / 9.x | Monorepo package linking, deterministic lockfiles, rapid parallel build caching.            |
+| Typing & Contracts  | TypeScript                  | 5.7+       | Shared static typing across backend endpoints, database entities, and client interfaces.    |
+| Schema Validation   | Zod                         | 3.24+      | Single source of truth for runtime validation in shared DTOs, API inputs, and web forms.    |
+| Customer Web Portal | Next.js (App Router)        | 14.2+      | Mobile-first server-side rendering, instant page transitions, Tailwind CSS utility styling. |
+| Administrative API  | NestJS                      | 10.4+      | Structured dependency injection, modular controllers, Throttler rate limiting, WebSockets.  |
+| Database & ORM      | PostgreSQL + Prisma         | 16 / 5.22+ | Relational integrity, atomic row-level claim queries, type-safe database access client.     |
+| Real-Time Events    | Socket.IO                   | 4.8+       | Low-latency duplex event transport for real-time counter queue synchronization.             |
+| Desktop Container   | Electron                    | 31.7+      | Desktop integration, process isolation, background API spawning, Windows notifications.     |
+| Silent Spooling     | SumatraPDF (pdf-to-printer) | 3.5+       | Portable, driver-agnostic silent printing bypassing Windows GUI print setup prompts.        |
+| Unit Test Runner    | Vitest                      | 2.1+       | High-speed ESM unit test execution with zero-configuration TypeScript support.              |
+| Mobile E2E Runner   | Playwright                  | 1.49+      | Mobile viewport Chromium automation verifying the end-to-end customer journey.              |
 
 ---
 
@@ -203,9 +203,9 @@ The backend API handles authentication, business validation, file persistence, a
 
 ### 5.4 Counter Terminal Desktop Application (`apps/desktop`)
 
-The desktop application provides counter operators with a fast, high-volume, zero-configuration workflow. In packaged production builds (`Chhapai Setup 1.0.0.exe`), the complete NestJS administrative backend API, Prisma client, and native Windows query engine DLL are embedded directly within the application's resources (`resources/api`):
+The desktop application provides counter operators with a fast, high-volume, counter workflow. In packaged production builds (`Chhapai Setup 1.0.0.exe`), the complete NestJS administrative backend API, Prisma client, and native Windows query engine DLL are embedded directly within the application's resources (`resources/api`):
 
-- Zero-Click Embedded Background API Server: On application launch, the Electron main process checks if port 3001 is listening. If inactive, it automatically executes the embedded NestJS API using Electron's internal Node runtime (`process.execPath` with `ELECTRON_RUN_AS_NODE: 1`), connecting seamlessly to the cloud-managed Supabase PostgreSQL database. The shopkeeper never needs to install Node.js, configure environment variables, or run terminal commands.
+- Embedded Background API Server: On application launch, the Electron main process checks if port 3001 is listening. If inactive, it executes the embedded NestJS API using Electron's internal Node runtime (`process.execPath` with `ELECTRON_RUN_AS_NODE: 1`). `DATABASE_URL` must be supplied through the environment; the installer contains no database credential. If `JWT_ACCESS_SECRET` is not supplied, the desktop generates a per-install random secret and stores it encrypted with Electron `safeStorage`.
 - Persistent Real-Time Queue: Subscribes to the `/admin` Socket.IO namespace for instant updates without manual page refreshes.
 - Audio & Visual Notification: Emits a custom Web Audio chime when a new job arrives, flashes the Windows taskbar, and triggers native Windows notifications when minimized.
 - Document Preview Panel: Embeds a PDF preview viewer allowing operators to check document layout and formatting before printing.
@@ -227,21 +227,21 @@ Physical output is handled by a deterministic background worker:
 
 ---
 
-## 6. Zero-Cost Free Operational Model
+## 6. Low-Cost Operational Model and Known Blockers
 
-Chhapai is designed to run entirely on free cloud tiers and local PC compute, eliminating monthly recurring server bills:
+Chhapai is designed to keep recurring server costs low by combining free cloud tiers with local PC compute. This topology is not complete yet:
 
-| Infrastructure Tier | Provider | Allocation | Operational Role |
-| :--- | :--- | :--- | :--- |
-| Customer Web Portal | Vercel Free Tier | Unlimited Edge Invocations | Serves mobile web app, renders upload forms, proxies public quote requests. |
-| Cloud Database | Supabase Free Tier | 500 MB Postgres (ap-south-1) | Stores relational schema, shop configurations, pricing models, and job metadata. |
-| API & Worker Compute | Local Shop PC | Host Windows Hardware | Runs embedded NestJS API, local file conversion, and silent SumatraPDF spooling. |
+| Infrastructure Tier  | Provider           | Allocation                   | Operational Role                                                                 |
+| :------------------- | :----------------- | :--------------------------- | :------------------------------------------------------------------------------- |
+| Customer Web Portal  | Vercel Free Tier   | Unlimited Edge Invocations   | Serves mobile web app, renders upload forms, proxies public quote requests.      |
+| Cloud Database       | Supabase Free Tier | 500 MB Postgres (ap-south-1) | Stores relational schema, shop configurations, pricing models, and job metadata. |
+| API & Worker Compute | Local Shop PC      | Host Windows Hardware        | Runs embedded NestJS API, local file conversion, and silent SumatraPDF spooling. |
 
 ### Rationale: Avoiding Free Cloud Container Hibernation & Paid VPS Costs
 
 Free container platforms (such as Render or Koyeb) hibernate after 15 minutes of inactivity. When a walk-in customer arrives to print, waking up a hibernating cloud container introduces a cold start delay of 40 to 50 seconds and terminates persistent WebSockets, creating unacceptable counter friction. Conversely, renting dedicated cloud VPS servers incurs unnecessary monthly costs for small retail print shops.
 
-By embedding the complete NestJS backend API directly inside the standalone Windows desktop installer (`Chhapai Setup 1.0.0.exe`), the counter PC itself acts as the secure, zero-latency server host whenever the shop is open. Electron manages the backend API lifecycle silently in the background, connecting directly to the Supabase cloud PostgreSQL pooler over encrypted TLS. This provides instant response times, reliable local hardware printer access, and true zero-cost operations.
+By embedding the NestJS backend API inside the Windows desktop installer, the counter PC can act as the local server host whenever the shop is open. Electron manages the backend API lifecycle in the background and connects to PostgreSQL using the operator-supplied `DATABASE_URL`. The public customer portal still needs a reliable reachable API route, such as a hosted API or a properly provisioned named tunnel, and uploaded files still need shared object storage for multi-terminal use.
 
 ---
 
@@ -285,9 +285,9 @@ Chhapai/
 
 ---
 
-## 8. Automated Testing Pyramid (70/70)
+## 8. Automated Testing
 
-Chhapai maintains a comprehensive automated testing suite across every package in the monorepo:
+Chhapai has automated tests across the monorepo. Many API and desktop tests use mocks, and the Playwright customer flow mocks the API, so passing tests alone do not prove production readiness.
 
 ```
 ================================================================================
@@ -311,7 +311,7 @@ apps/desktop            tests/components.test.tsx           PASSED       4 tests
 --------------------------------------------------------------------------------
 apps/web                e2e/customer-flow.spec.ts           PASSED       1 test
 ================================================================================
-TOTAL AUTOMATED TESTS PASSING:                                          70 / 70
+Root `pnpm test` runs the shared, API, and desktop unit suites. Run the Playwright suite separately.
 ================================================================================
 ```
 
@@ -351,14 +351,16 @@ cp .env.example .env
 cp apps/api/.env.example apps/api/.env
 ```
 
-Ensure `apps/api/.env` is configured with a valid PostgreSQL connection:
+Replace every `REPLACE_` value in `apps/api/.env` with a unique real value. The API refuses to start without a valid `DATABASE_URL` and a random `JWT_ACCESS_SECRET` of at least 32 characters:
 
 ```env
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/chhapai_dev"
-JWT_SECRET="REDACTED"
+DATABASE_URL=REPLACE_WITH_POSTGRESQL_CONNECTION_STRING
+JWT_ACCESS_SECRET=REPLACE_WITH_AT_LEAST_32_RANDOM_CHARACTERS
 PORT=3001
-CORS_ORIGIN="http://localhost:3000,http://localhost:5173"
-FILE_UPLOAD_DIR="../../uploads"
+CORS_ORIGINS=http://localhost:3000,http://localhost:5173
+STORAGE_PATH=./data/files
+SEED_ADMIN_EMAIL=REPLACE_WITH_OWNER_EMAIL
+SEED_ADMIN_PASSWORD=REPLACE_WITH_STRONG_ADMIN_PASSWORD
 ```
 
 ### 9.4 Database Migrations & Seed Data
@@ -370,10 +372,7 @@ pnpm prisma db seed
 cd ../..
 ```
 
-Default seeded credentials:
-- Administrative URL: `http://localhost:3000/s/al-madina-photostat`
-- Administrative Email: `admin@chhapai.com`
-- Administrative Password: `Admin123!`
+Seed credentials are never defaulted. Set `SEED_ADMIN_EMAIL` and a strong `SEED_ADMIN_PASSWORD` of at least 16 characters before seeding, then sign in with those values. The seeded shop slug defaults to `main-branch` unless `SEED_SHOP_SLUG` is set.
 
 ### 9.5 Starting Development Servers
 
@@ -385,7 +384,9 @@ pnpm --filter @chhapai/api start:dev
 pnpm --filter @chhapai/web dev
 
 # Terminal 3: Desktop Counter Application
-pnpm --filter @chhapai/desktop dev
+# DATABASE_URL must be present in the environment for the embedded API.
+pnpm --filter @chhapai/desktop build
+pnpm --filter @chhapai/desktop start
 ```
 
 ---
@@ -430,28 +431,32 @@ Whenever a semantic version tag (such as `v1.0.0`) is pushed to the repository, 
 
 ## 11. Architectural Decision Records (ADRs)
 
-| ADR Number | Subject | Architectural Decision |
-| :--- | :--- | :--- |
-| ADR 001 | Language Standardization | Selected Roman Urdu (`ur-roman.json`) formatted Left-to-Right for optimal local comprehension. |
-| ADR 002 | Monorepo Topology | Implemented pnpm workspaces to share Zod schemas, types, and build scripts across all packages. |
-| ADR 003 | Pricing Calculations | All financial calculations run in integer paisas (1 PKR = 100 paisas) to prevent floating-point rounding bugs. |
-| ADR 004 | Atomic Claim Protocol | Implemented conditional row-level database updates returning HTTP 409 Conflict to avoid double-printing. |
-| ADR 005 | Outbound-Only Networking | Desktop client communicates using outbound HTTPS and WebSockets, working through restrictive CGNAT networks. |
-| ADR 006 | SumatraPDF Engine | Integrated SumatraPDF via `pdf-to-printer` for silent, driver-independent Windows spooling. |
-| ADR 007 | Headless Conversion Sandbox | Isolated file conversions inside an unprivileged LibreOffice sandbox with macros permanently disabled. |
-| ADR 008 | 70-Test Quality Assurance | Maintained complete test coverage across shared schemas, API services, desktop components, and web flows. |
-| ADR 009 | Embedded Zero-Cost Model | Replaced paid cloud containers with an Electron-managed local server connected to Supabase cloud database. |
+| ADR Number | Subject                  | Architectural Decision                                                                                                                                               |
+| :--------- | :----------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ADR 001    | Language Standardization | Selected Roman Urdu (`ur-roman.json`) formatted Left-to-Right for optimal local comprehension.                                                                       |
+| ADR 002    | Monorepo Topology        | Implemented pnpm workspaces to share Zod schemas, types, and build scripts across all packages.                                                                      |
+| ADR 003    | Pricing Calculations     | All financial calculations run in integer paisas (1 PKR = 100 paisas) to prevent floating-point rounding bugs.                                                       |
+| ADR 004    | Atomic Claim Protocol    | Implemented conditional row-level database updates returning HTTP 409 Conflict to avoid double-printing.                                                             |
+| ADR 005    | Outbound-Only Networking | Desktop client communicates using outbound HTTPS and WebSockets, working through restrictive CGNAT networks.                                                         |
+| ADR 006    | SumatraPDF Engine        | Integrated SumatraPDF via `pdf-to-printer` for silent, driver-independent Windows spooling.                                                                          |
+| ADR 007    | Headless Conversion      | LibreOffice converts Office files headlessly. The Docker API runs as a non-root user; stronger conversion sandboxing is still pending.                               |
+| ADR 008    | Automated Testing        | Vitest suites cover shared logic, API services, and desktop state. Several suites use mocks, so real database, printer, and shop pilot verification remain required. |
+| ADR 009    | Embedded Low-Cost Model  | Electron can run a local API connected to PostgreSQL. A reliable portal-to-API route and shared object storage remain open blockers.                                 |
 
 ---
 
 ## 12. Security & Data Protection
 
-Chhapai implements security protections designed for retail walk-in environments:
+Chhapai includes these security controls for retail walk-in environments:
 
-1. Macro-Disabled Sandbox Execution: Customer documents (`.docx`, `.xlsx`, `.pptx`) are converted using LibreOffice in headless mode with all VBA macros disabled, neutralizing document-borne macro malware.
-2. Automated File Retention Purging: Document files stored locally or on disk are automatically deleted by an hourly cleanup cron once jobs are marked completed or after 24 hours of inactivity.
-3. Cryptographic Storage: Sensitive tokens, administrator passwords, and database connection strings are encrypted on disk using Electron's `safeStorage` API, which leverages Windows Data Protection API (DPAPI).
-4. No Customer Data Retention: Anonymous walk-in customers do not have permanent database user records created; jobs are linked strictly to temporary anonymous tokens.
+1. Required Secrets: The API refuses to start without `DATABASE_URL` and a random `JWT_ACCESS_SECRET` of at least 32 characters. There are no default JWT secrets or default admin passwords.
+2. Desktop Secret Handling: The embedded API reads `DATABASE_URL` from the environment and never writes secrets to a generated `.env` file. If `JWT_ACCESS_SECRET` is not supplied, the desktop generates a per-install random secret and stores it encrypted with Electron `safeStorage`, which uses Windows DPAPI on Windows.
+3. Explicit CORS Allowlist: HTTP and Socket.IO CORS accept only origins listed in `CORS_ORIGINS`, plus the documented defaults when the variable is unset. Wildcard CORS is rejected.
+4. Upload and Rate Limits: Uploads have a hard 50 MB Multer limit before the file is fully loaded into memory, in addition to the shop-level file size and page limits. Login, upload, and job creation have route-specific throttles, while ordinary polling uses the default limit.
+5. Automated File Retention Purging: A maintenance cron runs every 10 minutes. Finished job files are deleted after the shop retention period, which defaults to 60 minutes.
+6. No Customer Accounts: Anonymous walk-in customers do not have permanent database user records created; jobs are linked to temporary anonymous tokens.
+
+Known blockers remain: any previously exposed database credential must be rotated and removed from Git history and old releases, the public portal needs a reliable route to the shop API, and uploaded files need shared object storage for multi-terminal deployments.
 
 ---
 

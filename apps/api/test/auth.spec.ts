@@ -12,7 +12,7 @@ describe("AuthService (M2 Acceptance)", () => {
   let storedUser: any;
 
   beforeEach(async () => {
-    const passwordHash = await argon2.hash("REDACTED");
+    const passwordHash = await argon2.hash(`Aa1!${"x".repeat(16)}`);
     storedUser = {
       id: "user-uuid-1",
       shopId: "shop-uuid-1",
@@ -51,7 +51,8 @@ describe("AuthService (M2 Acceptance)", () => {
     };
 
     mockConfig = {
-      get: (key: string) => `test-${key}`,
+      get: (key: string) =>
+        key === "JWT_ACCESS_SECRET" ? "s".repeat(48) : undefined,
     };
 
     authService = new AuthService(mockPrisma, mockJwt, mockConfig);
@@ -60,7 +61,7 @@ describe("AuthService (M2 Acceptance)", () => {
   it("authenticates user with correct credentials", async () => {
     const result = await authService.login(
       "admin@chhapai.com",
-      "REDACTED",
+      `Aa1!${"x".repeat(16)}`,
     );
     expect(result.accessToken).toBe("mock-jwt-token");
     expect(result.user.email).toBe("admin@chhapai.com");
@@ -94,7 +95,7 @@ describe("AuthService (M2 Acceptance)", () => {
 
     // Subsequent login while locked throws RATE_LIMITED
     try {
-      await authService.login("admin@chhapai.com", "REDACTED");
+      await authService.login("admin@chhapai.com", `Aa1!${"x".repeat(16)}`);
     } catch (err: any) {
       expect(err.code).toBe(ErrorCode.RATE_LIMITED);
     }
