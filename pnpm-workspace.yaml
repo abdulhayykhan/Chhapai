@@ -2,6 +2,14 @@ packages:
   - 'apps/*'
   - 'packages/*'
 
+# Security overrides for vulnerable transitive production dependencies.
+# Remove each override once its parent package ships the patched version.
+overrides:
+  cross-spawn: ^7.1.1
+  engine.io: ^6.6.13
+  postcss: ^8.5.35
+  ws: ^8.23.0
+
 allowBuilds:
   '@nestjs/core': true
   '@prisma/client': true
