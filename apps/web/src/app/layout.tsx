@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Chhapai — Scan. Upload. Print.",
+  title: "Chhapai - Scan. Upload. Print.",
   description: "Apni file upload karein aur counter se print lein.",
   authors: [{ name: "Abdul Hayy Khan", url: "https://abdulhayykhan.dev" }],
   creator: "Abdul Hayy Khan",

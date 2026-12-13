@@ -32,6 +32,7 @@ Project created and maintained by [Abdul Hayy Khan](https://abdulhayykhan.dev).
 - The desktop embedded fallback no longer writes secrets to a generated `.env` file. It can generate a per-install JWT secret and store it encrypted with Electron `safeStorage`.
 - Replaced wildcard CORS with an explicit origin allowlist, added a hard 50 MB upload limit, and scoped restrictive throttles to login, upload, and job creation routes.
 - Hardened Electron web security, sandboxing, IPC validation, API fetch origin restrictions, store key allowlisting, print parameter validation, and external URL handling.
+- Upgraded supported dependencies, including Next.js 15.5, React 19, NestJS 11.2, Prisma 6.19, Electron 42.11, Vite 7.3, Vitest 4.1, Multer 2, Sharp 0.35, and Zod 4. Production and full dependency audits report zero known vulnerabilities at the time of this local verification.
 - Hardened document conversion with bounded queues, subprocess timeouts, isolated LibreOffice profile settings, image pixel limits, and Office archive sanity checks.
 - Made job state transitions atomic, enforced upload expiry, retained failed job files for retry, and restricted settings and price overrides to owners.
 - Chhapai remains pilot-stage and is not production-ready until exposed credentials are rotated, old releases and Git history are cleaned, hosted services are provisioned and deployed, and a real shop pilot passes.

@@ -11,13 +11,13 @@ Architected and developed by [Abdul Hayy Khan](https://abdulhayykhan.dev).
 [![License](https://img.shields.io/badge/License-MIT-0F172A?style=for-the-badge)](LICENSE)
 [![Author](https://img.shields.io/badge/Developer-Abdul_Hayy_Khan-4338CA?style=for-the-badge)](https://abdulhayykhan.dev)
 
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Next.js](https://img.shields.io/badge/Next.js-14.2-000000?style=flat-square&logo=next.js&logoColor=white)](https://nextjs.org/)
-[![NestJS](https://img.shields.io/badge/NestJS-10.4-E0234E?style=flat-square&logo=nestjs&logoColor=white)](https://nestjs.com/)
-[![Electron](https://img.shields.io/badge/Electron-31.7-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Next.js](https://img.shields.io/badge/Next.js-15.5-000000?style=flat-square&logo=next.js&logoColor=white)](https://nextjs.org/)
+[![NestJS](https://img.shields.io/badge/NestJS-11.2-E0234E?style=flat-square&logo=nestjs&logoColor=white)](https://nestjs.com/)
+[![Electron](https://img.shields.io/badge/Electron-42.11-47848F?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=flat-square&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Supabase](https://img.shields.io/badge/Supabase-ap--south--1-3ECF8E?style=flat-square&logo=supabase&logoColor=white)](https://supabase.com/)
-[![Prisma ORM](https://img.shields.io/badge/Prisma-5.22-2D3748?style=flat-square&logo=prisma&logoColor=white)](https://www.prisma.io/)
+[![Prisma ORM](https://img.shields.io/badge/Prisma-6.19-2D3748?style=flat-square&logo=prisma&logoColor=white)](https://www.prisma.io/)
 [![Socket.IO](https://img.shields.io/badge/Socket.IO-4.8-010101?style=flat-square&logo=socket.io&logoColor=white)](https://socket.io/)
 [![pnpm](https://img.shields.io/badge/pnpm-Workspaces-F69220?style=flat-square&logo=pnpm&logoColor=white)](https://pnpm.io/)
 
@@ -130,16 +130,16 @@ file volume is available only as an explicitly enabled single-instance option.
 | Architectural Layer | Technology                  | Version    | Rationale & Responsibility                                                                  |
 | :------------------ | :-------------------------- | :--------- | :------------------------------------------------------------------------------------------ |
 | Workspace Tooling   | pnpm                        | 12.x / 9.x | Monorepo package linking, deterministic lockfiles, rapid parallel build caching.            |
-| Typing & Contracts  | TypeScript                  | 5.7+       | Shared static typing across backend endpoints, database entities, and client interfaces.    |
-| Schema Validation   | Zod                         | 3.24+      | Single source of truth for runtime validation in shared DTOs, API inputs, and web forms.    |
-| Customer Web Portal | Next.js (App Router)        | 14.2+      | Mobile-first server-side rendering, instant page transitions, Tailwind CSS utility styling. |
-| Administrative API  | NestJS                      | 10.4+      | Structured dependency injection, modular controllers, Throttler rate limiting, WebSockets.  |
-| Database & ORM      | PostgreSQL + Prisma         | 16 / 5.22+ | Relational integrity, atomic row-level claim queries, type-safe database access client.     |
+| Typing & Contracts  | TypeScript                  | 5.9+       | Shared static typing across backend endpoints, database entities, and client interfaces.    |
+| Schema Validation   | Zod                         | 4.6+      | Single source of truth for runtime validation in shared DTOs, API inputs, and web forms.    |
+| Customer Web Portal | Next.js (App Router)        | 15.5+      | Mobile-first server-side rendering, instant page transitions, Tailwind CSS utility styling. |
+| Administrative API  | NestJS                      | 11.2+      | Structured dependency injection, modular controllers, Throttler rate limiting, WebSockets.  |
+| Database & ORM      | PostgreSQL + Prisma         | 17 / 6.19+ | Relational integrity, atomic row-level claim queries, type-safe database access client.     |
 | Real-Time Events    | Socket.IO                   | 4.8+       | Low-latency duplex event transport for real-time counter queue synchronization.             |
-| Desktop Container   | Electron                    | 31.7+      | Desktop integration, process isolation, background API spawning, Windows notifications.     |
+| Desktop Container   | Electron                    | 42.11+      | Desktop integration, process isolation, background API spawning, Windows notifications.     |
 | Silent Spooling     | SumatraPDF (pdf-to-printer) | 3.5+       | Portable, driver-agnostic silent printing bypassing Windows GUI print setup prompts.        |
-| Unit Test Runner    | Vitest                      | 2.1+       | High-speed ESM unit test execution with zero-configuration TypeScript support.              |
-| Mobile E2E Runner   | Playwright                  | 1.49+      | Mobile viewport Chromium automation verifying the end-to-end customer journey.              |
+| Unit Test Runner    | Vitest                      | 4.1+       | High-speed ESM unit test execution with zero-configuration TypeScript support.              |
+| Mobile E2E Runner   | Playwright                  | 1.65+      | Mobile viewport Chromium automation verifying the end-to-end customer journey.              |
 
 ---
 
@@ -237,7 +237,7 @@ Chhapai/
 │   └── workflows/
 │       └── release.yml          # Automated Windows installer release pipeline
 ├── apps/
-│   ├── api/                     # NestJS 10 backend API
+│   ├── api/                     # NestJS 11 backend API
 │   │   ├── prisma/              # Prisma schema, migrations, seeders
 │   │   ├── src/                 # Controllers, services, gateways, guards
 │   │   └── test/                # API unit and integration test specs
@@ -245,9 +245,9 @@ Chhapai/
 │   │   ├── src/
 │   │   │   ├── main/            # Electron main process & serverManager
 │   │   │   ├── preload/         # Context bridge IPC definitions
-│   │   │   └── renderer/        # React 18 UI components, state, hooks
+│   │   │   └── renderer/        # React 19 UI components, state, hooks
 │   │   └── tests/               # Desktop state and print worker tests
-│   └── web/                     # Customer mobile web portal (Next.js 14)
+│   └── web/                     # Customer mobile web portal (Next.js 15)
 │       ├── e2e/                 # Playwright mobile viewport end-to-end tests
 │       └── src/
 │           └── app/             # Next.js App Router pages and layouts

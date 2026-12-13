@@ -24,8 +24,8 @@ This document records all architectural decisions, especially where requirements
 - **Decision:** Use `pnpm` workspaces with TypeScript 5 strict mode.
 - **Structure:**
   - `packages/shared`: Shared enums, types, Zod schemas, `calcQuote`, `parsePageRange`, and i18n keys.
-  - `apps/api`: NestJS 10 + Prisma 5 + PostgreSQL backend.
-  - `apps/web`: Next.js 14 App Router + Tailwind CSS customer portal.
+  - `apps/api`: NestJS 11 + Prisma 6 + PostgreSQL backend.
+  - `apps/web`: Next.js 15 App Router + Tailwind CSS customer portal.
   - `apps/desktop`: Electron + React (Vite) + `pdf-to-printer` counter app.
 
 ---
