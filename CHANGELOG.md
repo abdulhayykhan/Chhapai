@@ -10,12 +10,31 @@ Project created and maintained by [Abdul Hayy Khan](https://abdulhayykhan.dev).
 
 ## [Unreleased]
 
+### Added
+
+- Hosted API production architecture with configurable customer web and desktop API URLs.
+- Private Supabase Storage implementation for uploaded and converted PDFs, with local disk retained only as an explicit development or single-instance fallback.
+- A3 and Legal paper-size price multipliers in shared pricing, API settings, database schema, web quote flow, and desktop settings.
+- Desktop first-run hosted API configuration, job detail and event timeline loading, password change flow, and token refresh for socket, preview, and QR requests.
+- CI workflow for typechecks, unit tests, builds, and Playwright customer flow.
+- MIT `LICENSE` file and SHA-256 checksum generation for Windows release artifacts.
+
+### Changed
+
+- Production documentation now treats the hosted API as the supported path and the embedded desktop API as a local fallback.
+- Release workflow now runs verification before packaging and creates a GitHub Release only for pushed version tags.
+- Daily reports use Asia/Karachi day boundaries and exclude rejected, cancelled, and expired jobs from unpaid revenue.
+- Page ranges accept `5-5` and reject non-decimal forms.
+
 ### Security
 
 - Removed bundled and default database, JWT, and admin credentials. `DATABASE_URL`, a strong `JWT_ACCESS_SECRET`, and explicit seed admin credentials are now required where applicable.
-- The desktop embedded API no longer writes secrets to a generated `.env` file. It can generate a per-install JWT secret and store it encrypted with Electron `safeStorage`.
+- The desktop embedded fallback no longer writes secrets to a generated `.env` file. It can generate a per-install JWT secret and store it encrypted with Electron `safeStorage`.
 - Replaced wildcard CORS with an explicit origin allowlist, added a hard 50 MB upload limit, and scoped restrictive throttles to login, upload, and job creation routes.
-- Chhapai remains pilot-stage and is not production-ready until exposed credentials are rotated, old releases and Git history are cleaned, the portal-to-API route is provisioned, shared object storage is added, and a real shop pilot passes.
+- Hardened Electron web security, sandboxing, IPC validation, API fetch origin restrictions, store key allowlisting, print parameter validation, and external URL handling.
+- Hardened document conversion with bounded queues, subprocess timeouts, isolated LibreOffice profile settings, image pixel limits, and Office archive sanity checks.
+- Made job state transitions atomic, enforced upload expiry, retained failed job files for retry, and restricted settings and price overrides to owners.
+- Chhapai remains pilot-stage and is not production-ready until exposed credentials are rotated, old releases and Git history are cleaned, hosted services are provisioned and deployed, and a real shop pilot passes.
 
 ## [1.0.0] - 2026-11-21
 

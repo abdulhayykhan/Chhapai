@@ -6,9 +6,11 @@
   "license": "MIT",
   "packageManager": "pnpm@12.21.0",
   "scripts": {
-    "build": "pnpm -r run build",
-    "test": "pnpm -r run test",
-    "lint": "pnpm -r run lint",
+    "build": "pnpm --filter @chhapai/shared build && pnpm --filter @chhapai/api build && pnpm --filter @chhapai/web build && pnpm --filter @chhapai/desktop build",
+    "test": "pnpm --filter @chhapai/shared test && pnpm --filter @chhapai/api test && pnpm --filter @chhapai/desktop test",
+    "test:e2e": "pnpm --filter @chhapai/web test:e2e",
+    "lint": "pnpm --filter @chhapai/shared lint && pnpm --filter @chhapai/api lint && pnpm --filter @chhapai/web lint && pnpm --filter @chhapai/desktop lint",
+    "typecheck": "pnpm lint",
     "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
     "format:check": "prettier --check \"**/*.{ts,tsx,json,md}\""
   },

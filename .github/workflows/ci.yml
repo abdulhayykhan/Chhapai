@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: postgresql://chhapai:ci-placeholder@localhost:5432/chhapai_ci
+      JWT_ACCESS_SECRET: ci-only-secret-value-at-least-32-characters
+      NEXT_PUBLIC_API_URL: http://localhost:3001/api/v1
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter @chhapai/api prisma:generate
+
+      - name: Typecheck
+        run: pnpm lint
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build shared, API, web, and desktop
+        run: |
+          pnpm --filter @chhapai/shared build
+          pnpm --filter @chhapai/api build
+          pnpm --filter @chhapai/web build
+          pnpm --filter @chhapai/desktop build
+
+      - name: Install Playwright Chromium
+        run: pnpm --filter @chhapai/web exec playwright install --with-deps chromium
+
+      - name: Web end-to-end test
+        run: pnpm --filter @chhapai/web test:e2e

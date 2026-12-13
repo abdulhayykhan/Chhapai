@@ -35,7 +35,7 @@ Architected and developed by [Abdul Hayy Khan](https://abdulhayykhan.dev).
   - [Administrative Backend Service (`apps/api`)](#53-administrative-backend-service-appsapi)
   - [Counter Terminal Desktop Application (`apps/desktop`)](#54-counter-terminal-desktop-application-appsdesktop)
   - [Hardware Silent Spooler Engine (`SumatraPDF`)](#55-hardware-silent-spooler-engine-sumatrapdf)
-- [6. Zero-Cost Free Operational Model](#6-zero-cost-free-operational-model)
+- [6. Hosted Operational Model](#6-hosted-operational-model)
 - [7. Monorepo Organization](#7-monorepo-organization)
 - [8. Automated Testing](#8-automated-testing)
 - [9. Setup & Development Guide](#9-setup--development-guide)
@@ -55,10 +55,10 @@ Chhapai replaces this manual chaos with a friction-free, zero-install customer e
 
 1. Customer Mobile Experience: Customers scan a counter QR code, upload documents directly from their mobile browser, configure page selections and color options, inspect an exact quote calculated in Pakistani Rupees (PKR), and receive an automated short token (such as `#042`).
 2. Shopkeeper Desktop Terminal: An Electron-based desktop application monitors the queue via persistent real-time WebSockets. When a customer submits a job, the counter terminal sounds an audible chime, brings the preview forward, and upon verification, silently dispatches the job directly to the designated physical printer using an embedded SumatraPDF binary without invoking Windows print dialogs.
-3. Low-Cost Operational Model (Work in Progress): The design combines Supabase cloud PostgreSQL, Vercel deployment for the customer interface, and an embedded background server manager inside the desktop app. A reliable public route from the customer portal to the shop API and shared object storage are still required before this model can be treated as complete.
+3. Hosted Operational Model: The customer portal and desktop counter app both connect to a hosted NestJS API over HTTPS. PostgreSQL stores shop and job data, and uploaded PDFs are stored in a private Supabase Storage bucket accessed only by the API server.
 
 > [!NOTE]
-> Chhapai is a pilot-stage project and is not production-ready yet. P0 security configuration has been hardened, but credential rotation for any previously exposed database password, a reliable portal-to-API route, shared object storage, and a real shop pilot remain required.
+> Chhapai is pilot-stage software. The supported production path is a hosted API with private object storage. Do not treat a deployment as production-ready until exposed credentials are rotated, old releases and Git history are cleaned, the hosted services are provisioned, and a real Windows printer pilot passes.
 
 ---
 
@@ -96,54 +96,32 @@ Chhapai eliminates these bottlenecks through four dedicated engineering interven
 
 ## 3. System Architecture & Topology
 
-Chhapai is architected as an integrated TypeScript monorepo managed with pnpm workspaces. The architecture decouples the customer-facing interface, administrative API, and desktop hardware bridge while sharing strong Zod schemas, state machines, and business rules.
+Chhapai is a TypeScript monorepo managed with pnpm workspaces. The supported
+production topology keeps the API hosted and reachable over HTTPS:
 
+```text
+Customer phone browser
+  -> Vercel or HTTPS web host (apps/web)
+  -> NEXT_PUBLIC_API_URL
+  -> Hosted NestJS API (apps/api)
+       -> PostgreSQL through Prisma
+       -> Private Supabase Storage bucket through a server-only key
+       -> LibreOffice and Sharp document conversion
+       -> Socket.IO admin events
+  -> Windows desktop counter app (apps/desktop)
+       -> Authenticated PDF download from the API
+       -> SumatraPDF silent printing
 ```
-+-----------------------------------------------------------------------------+
-|                     CUSTOMER MOBILE BROWSER INTERFACE                       |
-|                 Hosted on Vercel Edge: chhapai-web.vercel.app               |
-|                                                                             |
-|  - Scans Shop Counter QR Code                                               |
-|  - Uploads Document (PDF, DOCX, XLSX, PPTX, JPG, PNG)                       |
-|  - Configures Copies, Color Mode, Duplex (Single/Double), Page Range        |
-|  - Receives Live Integer Paisa PKR Quote Calculation                        |
-|  - Receives Numeric Token (e.g., #042)                                      |
-|  - Polls /api/v1/public/jobs/:token for real-time state changes             |
-+-----------------------------------------------------------------------------+
-                                      |
-                           HTTPS REST | Real-time Polling
-                                      v
-+-----------------------------------------------------------------------------+
-|                      MANAGED CLOUD DATABASE (SUPABASE)                      |
-|                  AWS Region: ap-south-1 (Mumbai, IPv4 Pooler)               |
-|                                                                             |
-|  - PostgreSQL 16 managed database with Prisma ORM migrations               |
-|  - Relational schema: Shops, Users, PrintJobs, Uploads, AuditLogs           |
-|  - Atomic conditional locking for job claim operations                      |
-+-----------------------------------------------------------------------------+
-                                      ^
-                                      | Database Queries (Session Pooler)
-                                      v
-+-----------------------------------------------------------------------------+
-|                  SHOPKEEPER WINDOWS DESKTOP TERMINAL                        |
-|                     Electron 31 + React 18 Counter App                      |
-|                                                                             |
-|  [Embedded Server Manager]                                                  |
-|   - Auto-checks port 3001; spawns background NestJS API child process       |
-|   - Connects to Supabase PostgreSQL database seamlessly                     |
-|                                                                             |
-|  [Counter Management Workspace]                                             |
-|   - Real-time incoming job queue via Socket.IO /admin namespace             |
-|   - Document preview viewer with live final price override input            |
-|   - Ergonomic keyboard accelerators (A: Approve, R: Reject, Up/Down)        |
-|   - Daily sales summary with one-click CSV report export                    |
-|                                                                             |
-|  [SumatraPDF Silent Print Worker]                                           |
-|   - Claims approved jobs with row-level atomic locking                      |
-|   - Automatic routing: B&W -> Monochrome Printer, Color -> Color Printer   |
-|   - Silent execution via standalone SumatraPDF binary (No Windows dialogs)  |
-+-----------------------------------------------------------------------------+
-```
+
+The desktop app is configured with the hosted API URL on first run. It does not
+need the database password or Supabase service role key. The installer also
+contains an embedded API for local or single-PC fallback testing. That fallback
+requires `DATABASE_URL` in the environment and is not a complete public
+deployment because customer phones need a reachable HTTPS API route.
+
+Docker and Caddy provide a supported VPS deployment for the web portal and
+API. The API can use private Supabase Storage from Docker. A persistent local
+file volume is available only as an explicitly enabled single-instance option.
 
 ---
 
@@ -174,7 +152,8 @@ The shared library contains pure, environment-agnostic business logic and typing
 - Zod Validation Contracts: Strict validation schemas enforcing legal values for job submissions, file upload limits, shop rate updates, and quote queries.
 - Finite State Machine: State progression rules ensuring print jobs only transition through legal sequences: `PENDING_APPROVAL` -> `APPROVED` -> `PRINTING` -> `COMPLETED`, or terminal branches `REJECTED`, `FAILED`, and `CANCELLED`.
 - Integer Paisa Pricing Mathematics: Avoids floating-point precision inaccuracies by executing all currency math in integer paisas (1 PKR = 100 paisas) before dividing for display.
-- Lexical Page Range Parser: Expands and deduplicates complex human-entered page ranges (such as `1-3, 5, 8-10`) into validated arrays of page numbers while rejecting invalid ranges.
+- Lexical Page Range Parser: Validates strict decimal page ranges such as `1-3, 5, 5-5, 8-10` and rejects overlapping, descending, hexadecimal, exponent, and signed forms.
+- Paper Size Pricing: A4 uses the base rate. A3 and Legal use shop-configured multipliers, defaulting to 2.00 and 1.50.
 - Roman Urdu Internationalization Dictionary: Vernacular dictionary mapping standard English phrases to conversational Roman Urdu.
 
 ### 5.2 Customer Mobile Portal (`apps/web`)
@@ -196,24 +175,26 @@ The customer web portal is tuned specifically for 360px-420px mobile screens:
 The backend API handles authentication, business validation, file persistence, and worker management:
 
 - Modular Architecture: Dedicated domain modules for `Auth`, `Shops`, `Uploads`, `Jobs`, `Quotes`, and `Cron`.
-- Security & Rate Limiting: Protected by `@nestjs/throttler` to prevent denial-of-service attempts (Login capped at 5/min, Uploads at 10/hr per IP, Quote queries at 20/hr).
+- Security & Rate Limiting: Protected by `@nestjs/throttler` with route-specific limits for login, uploads, and job creation. Ordinary status polling and admin requests use the default limit.
 - 15-Minute Account Lockout: Automatically locks administrative accounts following 5 consecutive failed login attempts to stop brute-force attacks.
-- Concurrency-Safe Atomic Claiming: Uses conditional SQL updates (`UPDATE "PrintJob" SET status = 'APPROVED' WHERE id = :id AND status = 'PENDING_APPROVAL'`) returning HTTP 409 Conflict if two counter terminals attempt to claim the same job simultaneously.
-- Hourly Cleanup Cron: An automated background task runs every hour to remove stored document files older than configured retention limits (default: 24 hours) and marks stale uncollected orders as cancelled.
+- Concurrency-Safe State Transitions: Approve, reject, cancel, retry, claim, complete, fail, public cancel, and cron transitions use conditional updates so a lost race returns HTTP 409 instead of overwriting a newer state.
+- Maintenance Cron: Runs every 10 minutes to expire stale pending jobs, remove orphan uploads, fail stale printing jobs, and delete finished job files after the shop retention period. Failed job files are retained while retry is possible.
+- Private Object Storage: Production uploads are stored in a private Supabase Storage bucket through a server-only service role key. Local disk storage is an explicit development fallback.
 
 ### 5.4 Counter Terminal Desktop Application (`apps/desktop`)
 
-The desktop application provides counter operators with a fast, high-volume, counter workflow. In packaged production builds (`Chhapai Setup 1.0.0.exe`), the complete NestJS administrative backend API, Prisma client, and native Windows query engine DLL are embedded directly within the application's resources (`resources/api`):
+The desktop application provides counter operators with a fast, high-volume workflow. In production it is a client of the hosted API. The packaged app also contains an embedded API for local fallback testing:
 
-- Embedded Background API Server: On application launch, the Electron main process checks if port 3001 is listening. If inactive, it executes the embedded NestJS API using Electron's internal Node runtime (`process.execPath` with `ELECTRON_RUN_AS_NODE: 1`). `DATABASE_URL` must be supplied through the environment; the installer contains no database credential. If `JWT_ACCESS_SECRET` is not supplied, the desktop generates a per-install random secret and stores it encrypted with Electron `safeStorage`.
+- Hosted API First Run: The operator enters the hosted API URL on the login screen. The URL is validated, normalized, and persisted. Changing it clears the previous session.
+- Embedded Local Fallback: The Electron main process can start the bundled API on port 3001 for local testing. `DATABASE_URL` must be supplied through the environment; the installer contains no database credential. If `JWT_ACCESS_SECRET` is not supplied, the desktop generates a per-install random secret and stores it encrypted with Electron `safeStorage`.
 - Persistent Real-Time Queue: Subscribes to the `/admin` Socket.IO namespace for instant updates without manual page refreshes.
 - Audio & Visual Notification: Emits a custom Web Audio chime when a new job arrives, flashes the Windows taskbar, and triggers native Windows notifications when minimized.
 - Document Preview Panel: Embeds a PDF preview viewer allowing operators to check document layout and formatting before printing.
-- Live Price Override: Enables shopkeepers to adjust the final price on the fly for custom bindings, stapling, or discounts.
+- Live Price Override: Owners can adjust the final price for custom bindings, stapling, or discounts. Staff can operate the queue but cannot override prices or change shop settings.
 - Ergonomic Keyboard Accelerators: Operators can approve jobs using `A` or `Enter`, reject jobs using `R`, and cycle through queue items using `Arrow Up` and `Arrow Down`.
 - Daily Sales Analytics: Calculates real-time daily metrics (Total Jobs, Pages Printed, Gross Revenue in PKR, Monochrome vs Color Split) with one-click CSV report export.
 - Counter QR Poster Generator: Generates and prints custom SVG and PNG posters for the shop counter, including the shop name, phone number, and direct URL.
-- Windows System Tray Integration: Minimizes cleanly to the Windows notification tray, maintaining queue monitoring and embedded API service in the background.
+- Windows System Tray Integration: Minimizes cleanly to the Windows notification tray, maintaining queue monitoring in the background.
 
 ### 5.5 Hardware Silent Spooler Engine (`SumatraPDF`)
 
@@ -227,21 +208,24 @@ Physical output is handled by a deterministic background worker:
 
 ---
 
-## 6. Low-Cost Operational Model and Known Blockers
+## 6. Hosted Operational Model
 
-Chhapai is designed to keep recurring server costs low by combining free cloud tiers with local PC compute. This topology is not complete yet:
+| Tier | Production choice | Responsibility |
+| :--- | :--- | :--- |
+| Customer web portal | Vercel or HTTPS web host | Mobile upload, quote, token, and status pages |
+| API | Hosted NestJS service or Docker on a VPS | Auth, conversion, jobs, Socket.IO, cron, storage access |
+| Database | Supabase Postgres or PostgreSQL 16 | Shops, users, uploads metadata, jobs, audit events |
+| File storage | Private Supabase Storage bucket | Uploaded and converted PDFs |
+| Counter app | Windows Electron app | Queue, preview, settings, reports, silent printing |
 
-| Infrastructure Tier  | Provider           | Allocation                   | Operational Role                                                                 |
-| :------------------- | :----------------- | :--------------------------- | :------------------------------------------------------------------------------- |
-| Customer Web Portal  | Vercel Free Tier   | Unlimited Edge Invocations   | Serves mobile web app, renders upload forms, proxies public quote requests.      |
-| Cloud Database       | Supabase Free Tier | 500 MB Postgres (ap-south-1) | Stores relational schema, shop configurations, pricing models, and job metadata. |
-| API & Worker Compute | Local Shop PC      | Host Windows Hardware        | Runs embedded NestJS API, local file conversion, and silent SumatraPDF spooling. |
+The API host needs LibreOffice for Office conversion and outbound access to
+PostgreSQL and Supabase Storage. Free tiers may pause, throttle, or run out of
+quota, so a real shop should monitor health, storage, database connections,
+and conversion failures instead of assuming zero-cost hosting is always
+available.
 
-### Rationale: Avoiding Free Cloud Container Hibernation & Paid VPS Costs
-
-Free container platforms (such as Render or Koyeb) hibernate after 15 minutes of inactivity. When a walk-in customer arrives to print, waking up a hibernating cloud container introduces a cold start delay of 40 to 50 seconds and terminates persistent WebSockets, creating unacceptable counter friction. Conversely, renting dedicated cloud VPS servers incurs unnecessary monthly costs for small retail print shops.
-
-By embedding the NestJS backend API inside the Windows desktop installer, the counter PC can act as the local server host whenever the shop is open. Electron manages the backend API lifecycle in the background and connects to PostgreSQL using the operator-supplied `DATABASE_URL`. The public customer portal still needs a reliable reachable API route, such as a hosted API or a properly provisioned named tunnel, and uploaded files still need shared object storage for multi-terminal use.
+See [docs/SETUP.md](docs/SETUP.md) for exact Supabase bucket, environment,
+migration, seed, Vercel, Docker, desktop, and pilot checklist steps.
 
 ---
 
@@ -287,42 +271,20 @@ Chhapai/
 
 ## 8. Automated Testing
 
-Chhapai has automated tests across the monorepo. Many API and desktop tests use mocks, and the Playwright customer flow mocks the API, so passing tests alone do not prove production readiness.
+Chhapai has Vitest suites for shared logic, API services, security
+configuration, storage, conversion, desktop state, Electron validation, and
+print-worker behavior. The Playwright customer flow runs the web app on a
+mobile viewport with mocked API responses.
 
-```
-================================================================================
-LAYER                   SPECIFICATION FILE                  STATUS   TESTS
-================================================================================
-packages/shared         tests/schemas.test.ts               PASSED       5 tests
-packages/shared         tests/pricing.test.ts               PASSED       6 tests
-packages/shared         tests/page-range.test.ts            PASSED      11 tests
-packages/shared         tests/state-machine.test.ts         PASSED       6 tests
---------------------------------------------------------------------------------
-apps/api                test/auth.spec.ts                   PASSED       3 tests
-apps/api                test/public.spec.ts                 PASSED       5 tests
-apps/api                test/admin.spec.ts                  PASSED       8 tests
-apps/api                test/conversion.spec.ts             PASSED       6 tests
-apps/api                test/cron.spec.ts                   PASSED       3 tests
-apps/api                test/token.spec.ts                  PASSED       2 tests
---------------------------------------------------------------------------------
-apps/desktop            tests/desktop-state.test.ts         PASSED       4 tests
-apps/desktop            tests/print-worker.test.ts          PASSED       6 tests
-apps/desktop            tests/components.test.tsx           PASSED       4 tests
---------------------------------------------------------------------------------
-apps/web                e2e/customer-flow.spec.ts           PASSED       1 test
-================================================================================
-Root `pnpm test` runs the shared, API, and desktop unit suites. Run the Playwright suite separately.
-================================================================================
-```
-
-### Running Test Commands
+Passing tests do not replace a real database, hosted deployment, Windows
+printer, or shop pilot. CI runs typechecks, unit tests, builds for shared,
+API, web, and desktop, and the Playwright customer flow.
 
 ```bash
-# Execute all unit and integration tests across monorepo
+pnpm lint
 pnpm test
-
-# Execute Playwright mobile viewport customer flow test
-pnpm --filter @chhapai/web test:e2e
+pnpm build
+pnpm test:e2e
 ```
 
 ---
@@ -332,7 +294,7 @@ pnpm --filter @chhapai/web test:e2e
 ### 9.1 Prerequisites
 
 - Node.js: Version 20.x or 24.x LTS.
-- pnpm: Version 9.x or higher (`npm install -g pnpm`).
+- pnpm: Version 12.21.0, matching `packageManager` in `package.json`.
 - Git: Version 2.40+ installed and configured.
 - Operating System: Windows 10/11 is required to test native SumatraPDF hardware spooling. (Linux and macOS can run API and Web components).
 
@@ -341,7 +303,7 @@ pnpm --filter @chhapai/web test:e2e
 ```bash
 git clone https://github.com/abdulhayykhan/Chhapai.git
 cd Chhapai
-pnpm install
+pnpm install --frozen-lockfile
 ```
 
 ### 9.3 Environment Configuration
@@ -351,28 +313,37 @@ cp .env.example .env
 cp apps/api/.env.example apps/api/.env
 ```
 
-Replace every `REPLACE_` value in `apps/api/.env` with a unique real value. The API refuses to start without a valid `DATABASE_URL` and a random `JWT_ACCESS_SECRET` of at least 32 characters:
+Replace every `REPLACE_` value with a unique real value. Production API
+configuration requires `DATABASE_URL`, a random `JWT_ACCESS_SECRET` of at
+least 32 characters, exact `CORS_ORIGINS`, `PUBLIC_WEB_URL`, and private
+Supabase Storage settings:
 
 ```env
-DATABASE_URL=REPLACE_WITH_POSTGRESQL_CONNECTION_STRING
-JWT_ACCESS_SECRET=REPLACE_WITH_AT_LEAST_32_RANDOM_CHARACTERS
-PORT=3001
-CORS_ORIGINS=http://localhost:3000,http://localhost:5173
-STORAGE_PATH=./data/files
-SEED_ADMIN_EMAIL=REPLACE_WITH_OWNER_EMAIL
-SEED_ADMIN_PASSWORD=REPLACE_WITH_STRONG_ADMIN_PASSWORD
+STORAGE_DRIVER=supabase
+SUPABASE_URL=https://REPLACE_WITH_PROJECT_REF.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=REPLACE_WITH_SERVER_ONLY_SERVICE_ROLE_KEY
+SUPABASE_STORAGE_BUCKET=chhapai-documents
 ```
+
+`SUPABASE_SERVICE_ROLE_KEY` is server-only. Never place it in Vercel public
+variables, browser code, desktop settings, Git, or chat. Local disk storage is
+available only by explicitly setting `STORAGE_DRIVER=local` for development,
+or by also setting `ALLOW_LOCAL_STORAGE_IN_PRODUCTION=true` for a deliberate
+single-instance deployment with a persistent volume.
 
 ### 9.4 Database Migrations & Seed Data
 
 ```bash
-cd apps/api
-pnpm prisma migrate deploy
-pnpm prisma db seed
-cd ../..
+pnpm --filter @chhapai/shared build
+pnpm --filter @chhapai/api prisma:generate
+pnpm --filter @chhapai/api prisma:deploy
+pnpm --filter @chhapai/api prisma:seed
 ```
 
-Seed credentials are never defaulted. Set `SEED_ADMIN_EMAIL` and a strong `SEED_ADMIN_PASSWORD` of at least 16 characters before seeding, then sign in with those values. The seeded shop slug defaults to `main-branch` unless `SEED_SHOP_SLUG` is set.
+Seed credentials are never defaulted. Set `SEED_ADMIN_EMAIL` and a strong
+`SEED_ADMIN_PASSWORD` before seeding. The seeded shop slug defaults to
+`main-branch` unless `SEED_SHOP_SLUG` is set. Change the owner password after
+first login.
 
 ### 9.5 Starting Development Servers
 
@@ -384,7 +355,7 @@ pnpm --filter @chhapai/api start:dev
 pnpm --filter @chhapai/web dev
 
 # Terminal 3: Desktop Counter Application
-# DATABASE_URL must be present in the environment for the embedded API.
+# Use http://localhost:3001 as the server URL for the local API.
 pnpm --filter @chhapai/desktop build
 pnpm --filter @chhapai/desktop start
 ```
@@ -393,9 +364,9 @@ pnpm --filter @chhapai/desktop start
 
 ## 10. Packaging & Windows Release Workflow
 
-The desktop application compiles into a standalone, all-in-one Windows installer (`.exe`) bundling the Electron runtime, pre-compiled UI assets, the complete NestJS backend API with Prisma query engine binaries, and unpacked SumatraPDF silent spooling executables.
+The desktop application compiles into a Windows installer (`.exe`) bundling the Electron runtime, pre-compiled UI assets, the embedded local-fallback API, Prisma query engine binaries, and unpacked SumatraPDF silent spooling executables. Production counter use connects to the hosted API and does not require database or storage secrets on the shop PC.
 
-### 10.1 All-in-One Embedded Packaging Workflow
+### 10.1 Embedded Fallback Packaging Workflow
 
 Packaging is orchestrated by `scripts/bundle-api.mjs` before invoking `electron-builder`:
 
@@ -415,17 +386,19 @@ pnpm --filter @chhapai/api build
 pnpm --filter @chhapai/desktop package
 ```
 
-The compiled 179 MB standalone installer is output to: `apps/desktop/release/Chhapai Setup 1.0.0.exe`.
+The installer is output under `apps/desktop/release/`. Release builds also produce `SHA256SUMS.txt`.
 
 ### 10.3 Automated GitHub Actions Pipeline
 
-Whenever a semantic version tag (such as `v1.0.0`) is pushed to the repository, `.github/workflows/release.yml` triggers an automated build:
+CI runs on pushes to `main`, pull requests, and manual dispatch. It installs
+with the frozen lockfile, generates the Prisma client, typechecks, runs unit
+tests, builds shared, API, web, and desktop, and runs the Playwright customer
+flow.
 
-1. Spins up a `windows-latest` runner.
-2. Checks out the repository, initializes Node.js and pnpm.
-3. Installs dependencies and compiles shared modules.
-4. Executes the automated packaging workflow (`pnpm --filter @chhapai/desktop package`).
-5. Uploads `Chhapai Setup 1.0.0.exe` directly to the tagged GitHub Release.
+The release workflow first runs the same verification job. Only after it
+passes does the Windows job package the installer and create a SHA-256
+checksum. Manual dispatch uploads a workflow artifact. A GitHub Release is
+created only for a pushed `v*` tag.
 
 ---
 
@@ -439,9 +412,10 @@ Whenever a semantic version tag (such as `v1.0.0`) is pushed to the repository, 
 | ADR 004    | Atomic Claim Protocol    | Implemented conditional row-level database updates returning HTTP 409 Conflict to avoid double-printing.                                                             |
 | ADR 005    | Outbound-Only Networking | Desktop client communicates using outbound HTTPS and WebSockets, working through restrictive CGNAT networks.                                                         |
 | ADR 006    | SumatraPDF Engine        | Integrated SumatraPDF via `pdf-to-printer` for silent, driver-independent Windows spooling.                                                                          |
-| ADR 007    | Headless Conversion      | LibreOffice converts Office files headlessly. The Docker API runs as a non-root user; stronger conversion sandboxing is still pending.                               |
+| ADR 007    | Headless Conversion      | LibreOffice converts Office files headlessly with an isolated profile, macro security settings, bounded queue, and subprocess timeouts. Docker runs the API as a non-root user. |
 | ADR 008    | Automated Testing        | Vitest suites cover shared logic, API services, and desktop state. Several suites use mocks, so real database, printer, and shop pilot verification remain required. |
-| ADR 009    | Embedded Low-Cost Model  | Electron can run a local API connected to PostgreSQL. A reliable portal-to-API route and shared object storage remain open blockers.                                 |
+| ADR 009    | Hosted API Model         | Production uses a hosted NestJS API and private Supabase Storage. The embedded desktop API is a local fallback only.                                                   |
+| ADR 010    | Required Secrets         | Database, JWT, seed, and storage secrets are explicit, validated, and never defaulted in code or docs.                                                                          |
 
 ---
 
@@ -450,13 +424,13 @@ Whenever a semantic version tag (such as `v1.0.0`) is pushed to the repository, 
 Chhapai includes these security controls for retail walk-in environments:
 
 1. Required Secrets: The API refuses to start without `DATABASE_URL` and a random `JWT_ACCESS_SECRET` of at least 32 characters. There are no default JWT secrets or default admin passwords.
-2. Desktop Secret Handling: The embedded API reads `DATABASE_URL` from the environment and never writes secrets to a generated `.env` file. If `JWT_ACCESS_SECRET` is not supplied, the desktop generates a per-install random secret and stores it encrypted with Electron `safeStorage`, which uses Windows DPAPI on Windows.
+2. Desktop Secret Handling: Hosted mode needs no database or storage secret on the shop PC. The embedded fallback reads `DATABASE_URL` from the environment and never writes secrets to a generated `.env` file. If `JWT_ACCESS_SECRET` is not supplied for that fallback, the desktop generates a per-install random secret and stores it encrypted with Electron `safeStorage`, which uses Windows DPAPI on Windows.
 3. Explicit CORS Allowlist: HTTP and Socket.IO CORS accept only origins listed in `CORS_ORIGINS`, plus the documented defaults when the variable is unset. Wildcard CORS is rejected.
 4. Upload and Rate Limits: Uploads have a hard 50 MB Multer limit before the file is fully loaded into memory, in addition to the shop-level file size and page limits. Login, upload, and job creation have route-specific throttles, while ordinary polling uses the default limit.
-5. Automated File Retention Purging: A maintenance cron runs every 10 minutes. Finished job files are deleted after the shop retention period, which defaults to 60 minutes.
+5. Private Storage and Retention: Production PDFs live in a private Supabase Storage bucket accessed only by the API. A maintenance cron runs every 10 minutes and deletes finished job files after the shop retention period, which defaults to 60 minutes. Failed job files remain available for retry.
 6. No Customer Accounts: Anonymous walk-in customers do not have permanent database user records created; jobs are linked to temporary anonymous tokens.
 
-Known blockers remain: any previously exposed database credential must be rotated and removed from Git history and old releases, the public portal needs a reliable route to the shop API, and uploaded files need shared object storage for multi-terminal deployments.
+External blockers remain before a real deployment: rotate any previously exposed database credential, purge it from Git history, withdraw old installers, provision the hosted API and private bucket, configure domains and environment variables, and pass a real Windows printer pilot.
 
 ---
 

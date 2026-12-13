@@ -1,5 +1,6 @@
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api/v1";
+const API_BASE = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api/v1"
+).replace(/\/+$/, "");
 
 export interface ShopInfo {
   name: string;
@@ -10,6 +11,8 @@ export interface ShopInfo {
     rateBwDouble: number;
     rateColorSingle: number;
     rateColorDouble: number;
+    paperSizeMultiplierA3: number;
+    paperSizeMultiplierLegal: number;
   };
   maxFileMb: number;
   maxPages: number;
@@ -48,7 +51,7 @@ export interface JobStatusInfo {
 }
 
 export async function fetchShop(slug: string): Promise<ShopInfo> {
-  const res = await fetch(`${API_BASE}/public/shops/${slug}`, {
+  const res = await fetch(`${API_BASE}/public/shops/${encodeURIComponent(slug)}`, {
     cache: "no-store",
   });
   const data = await res.json();
@@ -70,7 +73,7 @@ export async function uploadDocument(
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", `${API_BASE}/public/shops/${slug}/uploads`);
+    xhr.open("POST", `${API_BASE}/public/shops/${encodeURIComponent(slug)}/uploads`);
 
     if (xhr.upload && onProgress) {
       xhr.upload.onprogress = (event) => {
@@ -151,7 +154,7 @@ export async function submitPrintJob(jobData: {
 export async function fetchJobStatus(
   publicToken: string,
 ): Promise<JobStatusInfo> {
-  const res = await fetch(`${API_BASE}/public/jobs/${publicToken}`, {
+  const res = await fetch(`${API_BASE}/public/jobs/${encodeURIComponent(publicToken)}`, {
     cache: "no-store",
   });
   const data = await res.json();
@@ -164,7 +167,7 @@ export async function fetchJobStatus(
 }
 
 export async function cancelPrintJob(publicToken: string): Promise<JobResult> {
-  const res = await fetch(`${API_BASE}/public/jobs/${publicToken}/cancel`, {
+  const res = await fetch(`${API_BASE}/public/jobs/${encodeURIComponent(publicToken)}/cancel`, {
     method: "POST",
   });
   const data = await res.json();

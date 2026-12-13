@@ -19,6 +19,8 @@ test.describe("Customer Mobile Printing Flow (M4 Acceptance)", () => {
             rateBwDouble: 4,
             rateColorSingle: 30,
             rateColorDouble: 25,
+            paperSizeMultiplierA3: 2,
+            paperSizeMultiplierLegal: 1.5,
           },
           maxFileMb: 25,
           maxPages: 200,

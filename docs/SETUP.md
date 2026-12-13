@@ -1,199 +1,333 @@
-# Chhapai (چھپائی): Production Deployment & Setup Guide
+# Chhapai Deployment and Setup Guide
 
-Yeh document **Chhapai** system ke do mukhtalif deployment models ki tafseelat faraham karta hai:
+Chhapai is built by [Abdul Hayy Khan](https://abdulhayykhan.dev).
 
-1. **Mode 1 (Low-Cost Embedded Model, pilot stage):** Customer portal Vercel par, database Supabase cloud par, aur shop counter par Windows installer jisme backend API embedded hai. Installer mein database credential nahi hota. `DATABASE_URL` environment se dena lazmi hai, aur customer portal se shop API tak reliable public route abhi alag se provision karna hoga.
-2. **Mode 2 (Self-Hosted Linux VPS Model):** Agar dukan ka apna dedicated Ubuntu VPS server ho to Docker Compose aur Caddy ke zariye complete self-hosted setup.
+This guide describes the supported production path and the local development
+fallback. Chhapai is pilot-stage software. Do not call a deployment
+production-ready until credential rotation, deployment verification, and a
+real Windows printer pilot have passed.
 
----
+## 1. Supported architecture
 
-## 1. System Requirements & Hardware
+Production uses four separate parts:
 
-### Server (VPS)
+1. Customer web portal on Vercel or another HTTPS web host.
+2. Hosted NestJS API on a public HTTPS domain, for example
+   `https://api.yourshop.pk`.
+3. PostgreSQL database, for example Supabase Postgres.
+4. Private Supabase Storage bucket for uploaded and converted PDFs.
+5. Windows desktop counter app configured with the hosted API URL. The desktop
+   app receives jobs over HTTPS and Socket.IO, downloads the PDF through the
+   authenticated API, and prints through SumatraPDF.
 
-- **OS:** Ubuntu 22.04 LTS ya Ubuntu 24.04 LTS
-- **Compute:** Minimum 2 vCPU, 2 GB RAM (Recommended 4 GB RAM)
-- **Disk:** Minimum 25 GB SSD / NVMe
-- **Network:** Static Public IPv4, Ports `80` (HTTP) aur `443` (HTTPS) open.
-- **DNS Records:**
-  - `yourshop.pk` ➔ VPS Public IP (Customer Web App)
-  - `api.yourshop.pk` ➔ VPS Public IP (NestJS REST API & WebSocket)
+The desktop installer also contains an embedded API for local or single-PC
+fallback testing. That fallback requires `DATABASE_URL` in the environment and
+is not the supported public production topology. A customer phone cannot reach
+an API that only listens on the shop PC unless a separate public route is
+provisioned.
 
-### Shop Windows PC (Counter)
+Docker and Caddy remain a supported hosted deployment for a VPS. The API can
+use private Supabase Storage from Docker, or a persistent local volume only
+when the operator explicitly enables that single-instance option.
 
-- **OS:** Windows 10 ya Windows 11 (64-bit)
-- **Printers:** Koi bhi standard USB ya Network printer (e.g., HP LaserJet, Canon LBP, Epson)
-- **Network:** Outbound internet connection (Port 443 HTTPS / WSS). Koi inbound port forwarding zaroori nahi hai.
+## 2. Security prerequisites
 
----
+Before provisioning a real shop:
 
-## 2. Server Par Docker & Tools Install Karein
+- Rotate any database password that was ever committed, shared, or bundled in
+  an installer. Do not reuse it.
+- Remove old installers and purge exposed secrets from Git history before
+  publishing a replacement release.
+- Delete old generated `.env` files from installed desktop copies.
+- Generate a unique `JWT_ACCESS_SECRET` of at least 32 random characters.
+- Create the Supabase Storage bucket as private. Do not make it public.
+- Keep `SUPABASE_SERVICE_ROLE_KEY` only on the API server. It must never be
+  placed in Vercel public variables, browser code, desktop settings, Git, or
+  chat.
+- Use HTTPS for the web portal and API. Configure `CORS_ORIGINS` with exact
+  web origins only. Wildcards are rejected.
+- Seed the first owner with an explicit strong password, then change it after
+  first login.
 
-Ubuntu VPS par SSH karein aur zaroori packages install karein:
+## 3. Supabase provisioning
 
-```bash
-# System packages update karein
-sudo apt-get update && sudo apt-get upgrade -y
-sudo apt-get install -y curl git ufw ca-certificates gnupg
+### Database
 
-# Docker Engine & Docker Compose install karein
-sudo install -m 0755 -d /etc/apt/keyrings
-curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
-sudo chmod a+r /etc/apt/keyrings/docker.gpg
+1. Create or select the Supabase project.
+2. Rotate the database password if the project was used by an older Chhapai
+   build.
+3. Copy the pooled PostgreSQL connection string from the Supabase dashboard
+   into the API host secret manager as `DATABASE_URL`.
+4. Do not paste the connection string into chat or commit it to Git.
 
-echo \
-  "deb [arch="$(dpkg --print-architecture)" signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu \
-  "$(. /etc/os-release && echo "$VERSION_CODENAME")" stable" | \
-  sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+### Private storage bucket
 
-sudo apt-get update
-sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+1. Open Supabase Storage.
+2. Create a bucket named `chhapai-documents`.
+3. Keep the bucket private.
+4. Set the bucket file size limit to at least 50 MB if the plan allows it.
+5. Copy the project URL into the API environment as `SUPABASE_URL`.
+6. Copy the service role key into the API host secret manager as
+   `SUPABASE_SERVICE_ROLE_KEY`.
+7. Set `SUPABASE_STORAGE_BUCKET=chhapai-documents`.
 
-# Firewall (UFW) configure karein
-sudo ufw allow OpenSSH
-sudo ufw allow 80/tcp
-sudo ufw allow 443/tcp
-sudo ufw --force enable
-```
+The API accesses objects with the service role key. Customers and desktop
+users never receive direct bucket credentials or public object URLs.
 
----
+## 4. API environment
 
-## 3. Repository Clone & Environment Setup
+Set these values on the hosted API only:
 
-```bash
-# Repo clone karein
-sudo git clone https://github.com/abdulhayykhan/Chhapai.git /opt/chhapai
-cd /opt/chhapai
-
-# Production environment file banayein
-sudo cp .env.example .env
-sudo nano .env
-```
-
-### Production `.env` File Example:
-
-```ini
-# Domains
-DOMAIN=yourshop.pk
-API_DOMAIN=api.yourshop.pk
-ACME_EMAIL=owner@yourshop.pk
-
-# Database (PostgreSQL 16)
-POSTGRES_USER=chhapai
-POSTGRES_PASSWORD=REDACTED
-POSTGRES_DB=chhapai_production
-
-# JWT Secrets (Kam az kam 32 characters lambe random strings)
-JWT_ACCESS_SECRET=REDACTED
-
-# Web & API URLs
+```env
+NODE_ENV=production
+PORT=4000
+DATABASE_URL=REPLACE_WITH_POSTGRESQL_CONNECTION_STRING
+JWT_ACCESS_SECRET=REPLACE_WITH_AT_LEAST_32_RANDOM_CHARACTERS
 PUBLIC_WEB_URL=https://yourshop.pk
-NEXT_PUBLIC_API_URL=https://api.yourshop.pk/api/v1
 CORS_ORIGINS=https://yourshop.pk,https://www.yourshop.pk
-
-# Storage & Timezone
-STORAGE_PATH=/data/files
+STORAGE_DRIVER=supabase
+SUPABASE_URL=https://REPLACE_WITH_PROJECT_REF.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=REPLACE_WITH_SERVER_ONLY_SERVICE_ROLE_KEY
+SUPABASE_STORAGE_BUCKET=chhapai-documents
 TZ=Asia/Karachi
+LIBREOFFICE_PATH=/usr/bin/soffice
+CONVERSION_MAX_QUEUE=5
+CONVERSION_TIMEOUT_MS=60000
+```
 
-# Initial Shop & Owner Seed
-SEED_SHOP_SLUG=default
-SEED_SHOP_NAME=Chhapai Print Shop
+For local development only, local disk storage can be selected explicitly:
+
+```env
+NODE_ENV=development
+STORAGE_DRIVER=local
+STORAGE_PATH=./data/files
+ALLOW_LOCAL_STORAGE_IN_PRODUCTION=false
+```
+
+In production, local storage fails unless
+`ALLOW_LOCAL_STORAGE_IN_PRODUCTION=true` is set deliberately. Use that option
+only for a single API instance with a persistent, backed-up volume.
+
+## 5. Database migration and first shop seed
+
+Run migrations from a trusted operator machine or deployment job with the API
+environment available:
+
+```bash
+pnpm install --frozen-lockfile
+pnpm --filter @chhapai/shared build
+pnpm --filter @chhapai/api prisma:generate
+pnpm --filter @chhapai/api prisma:deploy
+```
+
+Seed one shop and its first owner. The seed requires explicit values:
+
+```env
+SEED_SHOP_SLUG=main-branch
+SEED_SHOP_NAME=Chhapai Main Branch
 SEED_ADMIN_EMAIL=REPLACE_WITH_OWNER_EMAIL
-SEED_ADMIN_PASSWORD=REDACTED
+SEED_ADMIN_PASSWORD=REPLACE_WITH_STRONG_ADMIN_PASSWORD
 ```
-
----
-
-## 4. Docker Compose Services Start Karein
 
 ```bash
-cd /opt/chhapai
-
-# Services build aur start karein
-docker compose -f docker/docker-compose.yml up -d --build
-
-# Container status check karein
-docker compose -f docker/docker-compose.yml ps
+pnpm --filter @chhapai/api prisma:seed
 ```
 
-### Database Migrations & Initial Seed Run Karein:
+The seed is intentionally not a public signup endpoint. Additional shops and
+staff users should be provisioned by an operator through a controlled admin
+process or database task until a dedicated provisioning UI is added. Staff can
+operate the queue, but only owners can change shop settings or override prices.
+
+## 6. Hosted API deployment
+
+The API host must provide:
+
+- Node.js 20 or newer.
+- LibreOffice Writer, Calc, and Impress for Office conversion.
+- Outbound HTTPS access to PostgreSQL and Supabase Storage.
+- A public HTTPS domain with WebSocket support for Socket.IO.
+- Enough memory for uploads up to the configured 50 MB hard limit and document
+  conversion.
+- Process supervision and restart on failure.
+
+Build and start commands:
 
 ```bash
-# Prisma migration deploy karein
-docker compose -f docker/docker-compose.yml exec api pnpm --filter @chhapai/api prisma:deploy
-
-# Initial shop aur admin user seed karein
-docker compose -f docker/docker-compose.yml exec api pnpm --filter @chhapai/api prisma:seed
+pnpm install --frozen-lockfile
+pnpm --filter @chhapai/shared build
+pnpm --filter @chhapai/api prisma:generate
+pnpm --filter @chhapai/api build
+node apps/api/dist/main.js
 ```
 
-### Healthcheck Verify Karein:
+Verify the API after deployment:
 
 ```bash
 curl -f https://api.yourshop.pk/health
-# Jawab: {"status":"ok","info":{"database":{"status":"up"}}}
+curl -f https://api.yourshop.pk/api/v1/public/shops/main-branch
 ```
 
----
+The health endpoint returns a non-200 response when the database is down.
 
-## 5. Automated Nightly Database Backups
+## 7. Docker and VPS deployment
 
-Chhapai PRD Section 13 ke mutabiq rozana raat database ka backup lena aur 7 din tak mehfooz rakhna zaroori hai:
+Docker Compose runs PostgreSQL, the API, the web portal, and Caddy. It still
+requires real secrets in `.env`. For the recommended storage path, configure
+the Supabase Storage variables from section 4.
 
 ```bash
-# Backup script ko executable banayein
-sudo chmod +x /opt/chhapai/docker/backup.sh
-
-# Cron job add karein (Rozana raat 3:00 baje Asia/Karachi time)
-(sudo crontab -l 2>/dev/null; echo "0 3 * * * /opt/chhapai/docker/backup.sh >> /var/log/chhapai-backup.log 2>&1") | sudo crontab -
-
-# Test backup run karein
-sudo /opt/chhapai/docker/backup.sh
-ls -lh /var/backups/chhapai/
+cp .env.example .env
+# Edit .env locally. Never commit it.
+docker compose -f docker/docker-compose.yml up -d --build
+docker compose -f docker/docker-compose.yml exec api pnpm --filter @chhapai/api prisma:deploy
+docker compose -f docker/docker-compose.yml exec api pnpm --filter @chhapai/api prisma:seed
+curl -f https://api.yourshop.pk/health
 ```
 
----
+DNS must point both domains to the VPS:
 
-## 6. Shop Windows Counter App Setup (All-in-One Standalone Installer)
+- `yourshop.pk` to the VPS public IP.
+- `api.yourshop.pk` to the VPS public IP.
 
-Chhapai v1.0.0+ me shop counter PC ke liye **Standalone All-in-One Installer** (`Chhapai Setup 1.0.0.exe`) faraham kia gaya hai. Is installer ke andar Electron UI ke sath sath **NestJS Backend API, Prisma Engine, aur SumatraPDF** pehle se embedded hain. Dukan ke computer par alag se Node.js, terminal, ya koi server command chalane ki bilkul zaroorat nahi hai.
+Open ports 80 and 443. Caddy obtains HTTPS certificates and proxies WebSocket
+traffic to the API.
 
-1. **Installer Download Karein:**
-   - GitHub Releases page se `Chhapai Setup 1.0.0.exe` download karein:
-     `https://github.com/abdulhayykhan/Chhapai/releases/tag/v1.0.0`
-   - _(Agar khud compile karna ho to root directory se `pnpm --filter @chhapai/desktop package` run karein)_.
+For a single-instance VPS using the Compose persistent file volume instead of
+Supabase Storage, set all three values explicitly:
 
-2. **Installation & Automatic Background Server:**
-   - `Chhapai Setup 1.0.0.exe` par double-click karein. Yeh desktop aur Start Menu shortcut bana dega.
-   - App launch se pehle `DATABASE_URL` environment variable set karein. Is ke baghair embedded API start nahi hogi aur installer koi default database credential use nahi karega.
-   - `JWT_ACCESS_SECRET` environment se diya ja sakta hai. Agar na diya jaye to desktop per-install random secret generate karke Electron `safeStorage` se encrypted store karega.
-   - Jaise hi aap app open karenge, Electron ka internal server manager check karega ke port 3001 active hai ya nahi. Agar active nahi hoga to embedded NestJS backend API background mein start hojayegi aur `DATABASE_URL` wale PostgreSQL database se connect hojayegi.
+```env
+STORAGE_DRIVER=local
+ALLOW_LOCAL_STORAGE_IN_PRODUCTION=true
+STORAGE_PATH=/data/files
+```
 
-3. **Login Karein:**
-   - Administrator credentials default nahi hote. Seed ke waqt jo `SEED_ADMIN_EMAIL` aur strong `SEED_ADMIN_PASSWORD` set kiye thay, wohi use karein.
-     - **Server URL:** `http://localhost:3001` (Yeh pehle se set hota hai, kisi change ki zaroorat nahi).
-   - "Login Karein" button dabayein.
+That mode is not suitable for multiple API instances or multiple shop PCs
+sharing one queue.
 
-4. **Printers Configure Karein (Settings):**
-   - Counter dashboard par top-right se **Settings** icon dabayein.
-   - **Black & White Printer** aur **Color Printer** dropdown se apne physical printers select karein.
-   - **Auto-Print Mode** on karein taake customer ke approve hone wale orders foran print ho saken.
+## 8. Customer web deployment on Vercel
 
-5. **Counter QR Code Poster Print Karein:**
-   - Top bar se **QR Poster** button dabayein.
-   - **Poster Print Karein** daba kar A4 counter poster print karein aur dukan ke counter par chipka dein. Walk-in customers is QR code ko scan karke direct apne mobile se files upload kar sakenge.
+Set only this public value in Vercel:
 
-6. **Process Lifecycle Management:**
-   - Jab aap application ko minimize karte hain, yeh Windows System Tray me chali jati hai aur background me orders process karti rehti hai.
-   - Jab aap app ko quit karte hain, to embedded backend API processes bhi cleanly terminate hojate hain.
+```env
+NEXT_PUBLIC_API_URL=https://api.yourshop.pk/api/v1
+```
 
----
+Do not add `DATABASE_URL`, `JWT_ACCESS_SECRET`, or
+`SUPABASE_SERVICE_ROLE_KEY` to Vercel. Production Vercel builds fail if
+`NEXT_PUBLIC_API_URL` is missing.
 
-## 7. Troubleshooting & Useful Commands
+After deployment, open the shop URL directly:
 
-| Command                                                     | Maqsad                      |
-| :---------------------------------------------------------- | :-------------------------- |
-| `docker compose -f docker/docker-compose.yml logs -f api`   | API live logs dekhna        |
-| `docker compose -f docker/docker-compose.yml logs -f caddy` | Caddy HTTPS logs dekhna     |
-| `docker compose -f docker/docker-compose.yml restart api`   | API container restart karna |
-| `docker compose -f docker/docker-compose.yml down`          | Tamaam services band karna  |
-| `tail -f /var/log/chhapai-backup.log`                       | Database backup log dekhna  |
+```text
+https://yourshop.pk/s/main-branch
+```
+
+The QR poster generated by the desktop app uses `PUBLIC_WEB_URL` from the API
+environment plus the shop slug.
+
+## 9. Windows desktop counter setup
+
+1. Install the current Chhapai desktop build.
+2. On first run, enter the hosted API URL, for example
+   `https://api.yourshop.pk`. The app normalizes it to `/api/v1`.
+3. Sign in with the seeded owner account.
+4. Change the owner password after first login.
+5. Open Settings and select the black-and-white and color printers.
+6. Confirm A4, A3, and Legal price multipliers.
+7. Generate and print the counter QR poster.
+8. Keep the desktop app running or minimized to the tray during shop hours.
+
+The desktop app does not need the database password or Supabase service role
+key in hosted mode. Do not enter server secrets into desktop settings.
+
+### Embedded local fallback
+
+The embedded API is only for local testing or a controlled single-PC setup. It
+requires `DATABASE_URL` in the Windows environment before launch. If
+`JWT_ACCESS_SECRET` is not supplied, the desktop generates a per-install secret
+and stores it encrypted with Electron `safeStorage`. Customer phones still
+need a reachable public API route, so this mode is not a complete public
+deployment by itself.
+
+## 10. Local development
+
+Prerequisites:
+
+- Node.js 20 or newer.
+- pnpm 12.21.0.
+- PostgreSQL.
+- LibreOffice for Office conversion tests.
+- Windows for real SumatraPDF printer testing.
+
+```bash
+pnpm install --frozen-lockfile
+cp apps/api/.env.example apps/api/.env
+# Edit apps/api/.env locally.
+pnpm --filter @chhapai/shared build
+pnpm --filter @chhapai/api prisma:generate
+pnpm --filter @chhapai/api prisma:deploy
+pnpm --filter @chhapai/api prisma:seed
+```
+
+Run each app in a separate terminal:
+
+```bash
+pnpm --filter @chhapai/api start:dev
+pnpm --filter @chhapai/web dev
+pnpm --filter @chhapai/desktop dev:renderer
+```
+
+For desktop development against the local API, set the server URL to
+`http://localhost:3001` on the login screen.
+
+Verification commands:
+
+```bash
+pnpm lint
+pnpm test
+pnpm build
+pnpm test:e2e
+```
+
+## 11. Final pilot checklist
+
+Do not open the shop flow to real customers until every item passes:
+
+- [ ] Exposed database password rotated and old value no longer works.
+- [ ] Git history purged and old installer withdrawn or replaced.
+- [ ] Private Supabase bucket exists and is not public.
+- [ ] API health returns 200 and public shop lookup succeeds over HTTPS.
+- [ ] Vercel production build uses the hosted `NEXT_PUBLIC_API_URL`.
+- [ ] Desktop login works with the hosted API URL after app restart.
+- [ ] QR poster opens the correct shop slug on a real phone.
+- [ ] PDF, DOCX, XLSX, PPTX, JPG, and PNG uploads convert and quote correctly.
+- [ ] A4, A3, Legal, color, black-and-white, single-sided, double-sided,
+      copies, and page ranges price correctly.
+- [ ] Pending, approved, printing, completed, rejected, failed, retry, and
+      cancelled states behave correctly.
+- [ ] Staff cannot change settings or override prices. Owner can.
+- [ ] Password change revokes old sessions and requires a fresh login.
+- [ ] Socket reconnect works after network interruption and token expiry.
+- [ ] Real black-and-white and color printers print silently with correct
+      copies, duplex, paper size, and page range.
+- [ ] Paper-out or printer-offline failure is visible and retry works after
+      the printer is fixed.
+- [ ] Completed and rejected files are deleted after retention. Failed job
+      files remain available for retry.
+- [ ] Daily report matches Asia/Karachi business day totals.
+- [ ] Backup and restore procedure has been tested.
+
+## 12. Access needed from the operator
+
+Local code work does not need platform access. Deployment and pilot work may
+need operator-approved access to:
+
+- Supabase dashboard or a secure connect flow for database password rotation,
+  private bucket creation, and server-only key provisioning.
+- API hosting provider for environment variables, domain, logs, and deployment.
+- Vercel project for `NEXT_PUBLIC_API_URL` and production deployment.
+- DNS provider for web and API domains.
+- A Windows PC with the real shop printers for final pilot testing.
+
+Never paste passwords, database URLs, tokens, or service role keys into chat.
+Use the secure vault or platform connect flow when access is required.

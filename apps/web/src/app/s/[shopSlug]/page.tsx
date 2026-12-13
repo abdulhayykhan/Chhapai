@@ -569,8 +569,12 @@ export default function ShopOrderPage() {
                         className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm font-semibold text-slate-900 focus:outline-blue-600"
                       >
                         <option value={PaperSize.A4}>A4 (Standard)</option>
-                        <option value={PaperSize.A3}>A3 (Bara Size)</option>
-                        <option value={PaperSize.LEGAL}>Legal</option>
+                        <option value={PaperSize.A3}>
+                          A3 (Bara Size, {shop.rates.paperSizeMultiplierA3}x)
+                        </option>
+                        <option value={PaperSize.LEGAL}>
+                          Legal ({shop.rates.paperSizeMultiplierLegal}x)
+                        </option>
                       </select>
                     </div>
 
@@ -650,7 +654,7 @@ export default function ShopOrderPage() {
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1.5 border-t border-blue-200/50">
                         <span>
-                          {quote.printedPages} {quote.printedPages === 1 ? "page" : "pages"} ({colorMode === ColorMode.BW ? "B&W" : "Color"}, {sides === Sides.SINGLE ? "Single" : "Double Sided"})
+                          {quote.printedPages} {quote.printedPages === 1 ? "page" : "pages"} ({paperSize}, {colorMode === ColorMode.BW ? "B&W" : "Color"}, {sides === Sides.SINGLE ? "Single" : "Double Sided"}, Rs. {quote.unitRate}/page)
                         </span>
                         <span className="font-semibold text-slate-700">
                           {copies} {copies === 1 ? "copy" : "copies"}

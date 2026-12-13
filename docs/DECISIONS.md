@@ -79,16 +79,18 @@ This document records all architectural decisions, especially where requirements
 
 - **Date:** 2026-11-21
 - **Context:** PRD Section 16 defines strict acceptance criteria and definition of done spanning unit, integration, mobile E2E, and operational workflows.
-- **Decision:** Established a full QA pyramid with 70 automated tests:
+- **Decision:** Established an automated QA pyramid:
   1. `packages/shared`: 28 unit tests covering Zod schemas, integer paisa arithmetic, page-range parsing, and state-machine transitions.
-  2. `apps/api`: 27 integration tests verifying auth, 15-min lockout, rate limiting, atomic claiming race conditions, and retention cron.
-  3. `apps/desktop`: 14 tests verifying queue categorization, sound chimes, price overrides, CSV exports, SumatraPDF worker options mapping, printer routing, and startup backlog sync.
+  2. `apps/api`: service and security tests verifying auth, lockout, rate limiting, atomic transitions, storage, conversion, and retention cron. Several tests use mocks.
+  3. `apps/desktop`: tests verifying queue behavior, Electron validation, price overrides, CSV exports, SumatraPDF worker options mapping, printer routing, and startup backlog sync.
   4. `apps/web`: Playwright mobile viewport E2E test executing the customer flow from QR scan landing to token generation and realtime status updates.
-- **Rationale:** Ensures zero regressions across all components and validates 100% adherence to PRD Section 16 before release.
+- **Rationale:** Reduces regressions, while real database, hosted deployment, Windows printer, and shop pilot verification remain separate release gates.
 
 ---
 
 ## Decision 009: Zero-Click Embedded Desktop Auto-Start & 100% Free Cloud Architecture
+
+> Superseded as the production architecture by Decision 011. The embedded API remains a local fallback only.
 
 - **Date:** 2026-11-21
 - **Context:** Free cloud hosting platforms (such as Render) enforce a 15-minute inactivity spin-down, causing 40-50 second cold starts and frequent WebSocket dropouts for walk-in print shop customers. Requiring a shopkeeper to manually run local servers or terminal commands every morning introduces friction and operational risk. Furthermore, small retail print shops in Pakistan operate on slim margins and cannot justify monthly VPS hosting fees.
@@ -114,4 +116,22 @@ This document records all architectural decisions, especially where requirements
 - **Date:** 2026-12-12
 - **Decision:** The API and embedded desktop server must fail clearly when `DATABASE_URL` is missing. `JWT_ACCESS_SECRET` must be a unique random value of at least 32 characters, supplied through the environment or generated per desktop install and stored encrypted with Electron `safeStorage`. Seed admin credentials must be supplied explicitly and meet the strong password rule. CORS uses an explicit origin allowlist and rejects wildcard origins. Uploads have a hard 50 MB limit before full in-memory loading, and restrictive throttles apply only to login, upload, and job creation routes.
 - **Rationale:** Known defaults and bundled credentials would allow account or database compromise. Failing at startup is safer than silently falling back to a public value.
-- **Remaining blockers:** Any previously exposed database credential still requires rotation, Git history cleanup, and old release replacement. The portal-to-API route and shared object storage also remain open.
+- **Remaining blockers:** Any previously exposed database credential still requires rotation, Git history cleanup, and old release replacement.
+
+
+---
+
+## Decision 011: Hosted API and Private Object Storage as the Production Path
+
+- **Date:** 2026-12-12
+- **Context:** A customer phone cannot reach an API that only listens on the shop PC, and PDFs stored on one API machine disk do not work reliably for hosted, multi-terminal, or multi-shop deployments. Decision 009 is therefore superseded as the production architecture.
+- **Decision:**
+  1. The production NestJS API runs on a public HTTPS host or Docker VPS.
+  2. The customer portal uses `NEXT_PUBLIC_API_URL` to reach the hosted API.
+  3. The Windows desktop app is configured with the hosted API URL and communicates outbound over HTTPS and Socket.IO.
+  4. Uploaded and converted PDFs are stored in a private Supabase Storage bucket. Only the API server holds the service role key.
+  5. Local disk storage is an explicit development fallback. Production local storage requires a deliberate opt-in and a persistent volume, and is suitable only for a single API instance.
+  6. The embedded desktop API remains a local or single-PC fallback requiring `DATABASE_URL`. It is not claimed as a complete public production topology.
+  7. Docker and Caddy remain a supported hosted deployment.
+- **Rationale:** This gives customer phones a reliable route, keeps server secrets off shop PCs, supports multiple counter terminals, and makes file retention and recovery explicit.
+- **Remaining external blockers:** Credential rotation, Git history purge, old installer withdrawal, Supabase bucket and hosting provisioning, domain configuration, deployment, and a real Windows printer pilot.
