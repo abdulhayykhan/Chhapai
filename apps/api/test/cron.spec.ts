@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { CronService } from "../src/cron/cron.service.js";
+import {
+  CronService,
+  isInternalCronEnabled,
+} from "../src/cron/cron.service.js";
+import { isValidCronAuthorization } from "../src/cron/cron.controller.js";
 import { JobStatus } from "@chhapai/shared";
 
 describe("CronService Maintenance (PRD Section 5 B6)", () => {
@@ -11,6 +15,7 @@ describe("CronService Maintenance (PRD Section 5 B6)", () => {
   beforeEach(() => {
     mockStorage = {
       delete: vi.fn().mockResolvedValue(undefined),
+      deleteStaging: vi.fn().mockResolvedValue(undefined),
     };
     mockGateway = {
       emitJobUpdated: vi.fn(),
@@ -35,6 +40,10 @@ describe("CronService Maintenance (PRD Section 5 B6)", () => {
       },
       jobEvent: {
         create: vi.fn().mockResolvedValue({}),
+      },
+      pendingUpload: {
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       $transaction: async (fn: any) => fn(mockPrisma),
     };
@@ -169,4 +178,45 @@ describe("CronService Maintenance (PRD Section 5 B6)", () => {
 
     expect(mockStorage.delete).not.toHaveBeenCalled();
   });
+
+  it("expires abandoned staging sessions and deletes staged originals", async () => {
+    mockPrisma.pendingUpload.findMany.mockResolvedValue([
+      {
+        id: "pending-1",
+        stagingKey: "shop-1/staged.pdf",
+        status: "PENDING",
+      },
+    ]);
+
+    await cronService.cleanupPendingUploads();
+
+    expect(mockPrisma.pendingUpload.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: "pending-1", status: "PENDING" }),
+      data: { status: "EXPIRED" },
+    });
+    expect(mockStorage.deleteStaging).toHaveBeenCalledWith(
+      "shop-1/staged.pdf",
+    );
+  });
+
+  it("validates cron bearer secrets and fails closed when unset or short", () => {
+    const secret = "a".repeat(40);
+    expect(isValidCronAuthorization(`Bearer ${secret}`, secret)).toBe(true);
+    expect(isValidCronAuthorization("Bearer wrong", secret)).toBe(false);
+    expect(isValidCronAuthorization(undefined, secret)).toBe(false);
+    expect(isValidCronAuthorization(`Bearer ${secret}`, undefined)).toBe(false);
+    expect(isValidCronAuthorization("Bearer short", "short")).toBe(false);
+  });
+
+  it("disables the internal timer on Vercel unless explicitly enabled", () => {
+    expect(isInternalCronEnabled({})).toBe(true);
+    expect(isInternalCronEnabled({ VERCEL: "1" })).toBe(false);
+    expect(
+      isInternalCronEnabled({ VERCEL: "1", INTERNAL_CRON_ENABLED: "true" }),
+    ).toBe(true);
+    expect(isInternalCronEnabled({ INTERNAL_CRON_ENABLED: "false" })).toBe(
+      false,
+    );
+  });
+
 });

@@ -13,6 +13,7 @@ const STORAGE_ENV_KEYS = [
   "SUPABASE_URL",
   "SUPABASE_SERVICE_ROLE_KEY",
   "SUPABASE_STORAGE_BUCKET",
+  "SUPABASE_STAGING_BUCKET",
 ] as const;
 
 @Global()
@@ -31,7 +32,7 @@ const STORAGE_ENV_KEYS = [
         new Logger("StorageModule").log(
           `Storage driver: ${resolved.driver}` +
             (resolved.driver === "supabase"
-              ? ` (private bucket: ${resolved.bucket})`
+              ? ` (private buckets: ${resolved.bucket}, ${resolved.stagingBucket})`
               : ""),
         );
         return createStorageService(env);

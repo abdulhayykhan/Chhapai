@@ -80,6 +80,7 @@ describe("resolveStorageConfig", () => {
       supabaseUrl: "https://project.supabase.co",
       serviceRoleKey: SERVICE_KEY,
       bucket: "chhapai-documents",
+      stagingBucket: "chhapai-staging",
     });
   });
 
@@ -112,6 +113,7 @@ describe("SupabaseStorageService (mocked fetch)", () => {
       supabaseUrl: "https://project.supabase.co",
       serviceRoleKey: SERVICE_KEY,
       bucket: "chhapai-documents",
+      stagingBucket: "chhapai-staging",
       fetchFn,
     });
   }
@@ -167,6 +169,84 @@ describe("SupabaseStorageService (mocked fetch)", () => {
     expect(fetchFn.mock.calls[3][1].method).toBe("DELETE");
     // Deleting a missing object is a no-op.
     await service.delete("missing.pdf");
+  });
+
+
+  it("creates a signed staging upload without exposing the service key", async () => {
+    const fetchFn = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          url: "/object/upload/sign/chhapai-staging/shop-1/abc.pdf?token=signed-token",
+        }),
+        { status: 200 },
+      ),
+    );
+    const service = makeService(fetchFn);
+    const result = await service.createStagingUpload("shop-1/abc.pdf");
+
+    expect(result.uploadUrl).toBe(
+      "https://project.supabase.co/storage/v1/object/upload/sign/chhapai-staging/shop-1/abc.pdf?token=signed-token",
+    );
+    expect(result.uploadUrl).not.toContain(SERVICE_KEY);
+    const [url, init] = fetchFn.mock.calls[0];
+    expect(url).toBe(
+      "https://project.supabase.co/storage/v1/object/upload/sign/chhapai-staging/shop-1/abc.pdf",
+    );
+    expect(init.method).toBe("POST");
+    expect(init.headers.Authorization).toBe(`Bearer ${SERVICE_KEY}`);
+    expect(init.body).toBeUndefined();
+    expect(init.headers["x-upsert"]).toBeUndefined();
+  });
+
+  it("sends new Supabase secret keys only as apikey", async () => {
+    const fetchFn = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+    const service = new SupabaseStorageService({
+      driver: "supabase",
+      supabaseUrl: "https://project.supabase.co",
+      serviceRoleKey: "sb_secret_test-value",
+      bucket: "chhapai-documents",
+      stagingBucket: "chhapai-staging",
+      fetchFn,
+    });
+    await service.delete("123-abc.pdf");
+    const headers = fetchFn.mock.calls[0][1].headers;
+    expect(headers.apikey).toBe("sb_secret_test-value");
+    expect(headers.Authorization).toBeUndefined();
+  });
+
+  it("downloads staging with a hard byte cap and deletes staging objects", async () => {
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(Buffer.from("123456"), {
+          status: 200,
+          headers: { "content-length": "6" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(Buffer.from("123456"), {
+          status: 200,
+          headers: { "content-length": "6" },
+        }),
+      )
+      .mockResolvedValueOnce(new Response("{}", { status: 200 }));
+    const service = makeService(fetchFn);
+
+    await expect(
+      service.downloadStaging("shop-1/abc.pdf", 5),
+    ).rejects.toMatchObject({ code: ErrorCode.FILE_TOO_LARGE });
+    expect(
+      (await service.downloadStaging("shop-1/abc.pdf", 6)).toString(),
+    ).toBe("123456");
+    await service.deleteStaging("shop-1/abc.pdf");
+
+    expect(fetchFn.mock.calls[0][0]).toContain(
+      "/storage/v1/object/authenticated/chhapai-staging/shop-1/abc.pdf",
+    );
+    expect(fetchFn.mock.calls[2][0]).toContain(
+      "/storage/v1/object/chhapai-staging/shop-1/abc.pdf",
+    );
+    expect(fetchFn.mock.calls[2][1].method).toBe("DELETE");
   });
 
   it("maps upstream failures to structured errors without leaking the key", async () => {

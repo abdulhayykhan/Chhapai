@@ -26,7 +26,7 @@ export class AuthController {
     if (!parsed.success) {
       throw new AppException(
         ErrorCode.VALIDATION_ERROR,
-        parsed.error.errors[0]?.message || "Invalid login details",
+        parsed.error.issues[0]?.message || "Invalid login details",
         HttpStatus.BAD_REQUEST,
         parsed.error.format(),
       );
@@ -55,7 +55,7 @@ export class AuthController {
     if (!parsed.success) {
       throw new AppException(
         ErrorCode.VALIDATION_ERROR,
-        parsed.error.errors[0]?.message || "Invalid password details",
+        parsed.error.issues[0]?.message || "Invalid password details",
         HttpStatus.BAD_REQUEST,
       );
     }

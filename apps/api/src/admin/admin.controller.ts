@@ -86,7 +86,7 @@ export class AdminController {
     if (!parsed.success) {
       throw new AppException(
         ErrorCode.VALIDATION_ERROR,
-        parsed.error.errors[0]?.message || "Invalid approve parameters",
+        parsed.error.issues[0]?.message || "Invalid approve parameters",
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -105,7 +105,7 @@ export class AdminController {
     if (!parsed.success) {
       throw new AppException(
         ErrorCode.VALIDATION_ERROR,
-        parsed.error.errors[0]?.message || "Reason is required for rejection",
+        parsed.error.issues[0]?.message || "Reason is required for rejection",
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -174,7 +174,7 @@ export class AdminController {
     if (!parsed.success) {
       throw new AppException(
         ErrorCode.VALIDATION_ERROR,
-        parsed.error.errors[0]?.message || "Reason is required for failure",
+        parsed.error.issues[0]?.message || "Reason is required for failure",
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -196,7 +196,7 @@ export class AdminController {
     if (!parsed.success) {
       throw new AppException(
         ErrorCode.VALIDATION_ERROR,
-        parsed.error.errors[0]?.message || "Invalid settings parameters",
+        parsed.error.issues[0]?.message || "Invalid settings parameters",
         HttpStatus.BAD_REQUEST,
       );
     }

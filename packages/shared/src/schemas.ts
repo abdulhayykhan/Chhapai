@@ -8,6 +8,28 @@ import {
   UserRole,
 } from "./enums.js";
 
+export const createUploadSessionSchema = z.object({
+  fileName: z.string().trim().min(1).max(255),
+  contentType: z.string().trim().min(1).max(160),
+  sizeBytes: z
+    .number()
+    .int()
+    .positive()
+    .max(50 * 1024 * 1024),
+});
+
+export type CreateUploadSessionDto = z.infer<
+  typeof createUploadSessionSchema
+>;
+
+export const finalizeUploadSessionSchema = z.object({
+  sessionId: z.string().uuid(),
+});
+
+export type FinalizeUploadSessionDto = z.infer<
+  typeof finalizeUploadSessionSchema
+>;
+
 export const quoteRequestSchema = z.object({
   uploadId: z.string().uuid(),
   copies: z.number().int().min(1).max(100),

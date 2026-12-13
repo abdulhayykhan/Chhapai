@@ -36,10 +36,12 @@ describe("PublicService & Job Lifecycle (M2 Acceptance)", () => {
 
   let mockUploads: Record<string, any> = {};
   let mockJobs: Record<string, any> = {};
+  let mockPendingUploads: Record<string, any> = {};
 
   beforeEach(() => {
     mockUploads = {};
     mockJobs = {};
+    mockPendingUploads = {};
 
     mockPrisma = {
       shop: {
@@ -70,6 +72,42 @@ describe("PublicService & Job Lifecycle (M2 Acceptance)", () => {
             ...upload,
             job: mockJobs[upload.id] || null,
           });
+        },
+      },
+      pendingUpload: {
+        create: ({ data }: any) => {
+          const session = {
+            id: "00000000-0000-4000-8000-000000000001",
+            status: "PENDING",
+            ...data,
+          };
+          mockPendingUploads[session.id] = session;
+          return Promise.resolve(session);
+        },
+        findUnique: ({ where: { id } }: any) => {
+          const session = mockPendingUploads[id];
+          if (!session) return Promise.resolve(null);
+          return Promise.resolve({
+            ...session,
+            shop: mockShop,
+            upload: session.uploadId ? mockUploads[session.uploadId] : null,
+          });
+        },
+        updateMany: ({ where, data }: any) => {
+          const session = mockPendingUploads[where.id];
+          if (
+            !session ||
+            (where.status && session.status !== where.status) ||
+            (where.shopId && session.shopId !== where.shopId)
+          ) {
+            return Promise.resolve({ count: 0 });
+          }
+          Object.assign(session, data);
+          return Promise.resolve({ count: 1 });
+        },
+        update: ({ where: { id }, data }: any) => {
+          Object.assign(mockPendingUploads[id], data);
+          return Promise.resolve(mockPendingUploads[id]);
         },
       },
       printJob: {
@@ -129,9 +167,19 @@ describe("PublicService & Job Lifecycle (M2 Acceptance)", () => {
     };
 
     mockStorage = {
+      supportsDirectUpload: true,
       save: vi
         .fn()
         .mockResolvedValue({ fileKey: "stored-file-key.pdf", sizeBytes: 1024 }),
+      delete: vi.fn().mockResolvedValue(undefined),
+      createStagingUpload: vi.fn().mockResolvedValue({
+        uploadUrl: "https://storage.example/upload?token=signed",
+        expiresInSeconds: 7200,
+      }),
+      downloadStaging: vi
+        .fn()
+        .mockResolvedValue(Buffer.from("%PDF-1.4 staged")),
+      deleteStaging: vi.fn().mockResolvedValue(undefined),
     };
 
     mockConversion = {
@@ -287,6 +335,102 @@ describe("PublicService & Job Lifecycle (M2 Acceptance)", () => {
     expect(job.status).toBe(JobStatus.PENDING_APPROVAL);
     // 3 pages * 3 copies = 9 pages * 4 PKR = 36 PKR
     expect(job.total).toBe(36);
+  });
+
+
+  it("creates a direct upload session without returning the staging key", async () => {
+    const session: any = await publicService.createUploadSession(
+      "main-branch",
+      {
+        fileName: "../assignment.pdf",
+        contentType: "application/pdf",
+        sizeBytes: 2048,
+      },
+    );
+
+    expect(session.mode).toBe("direct");
+    expect(session.sessionId).toBeDefined();
+    expect(session.uploadUrl).toContain("token=signed");
+    expect(JSON.stringify(session)).not.toContain("stagingKey");
+    expect(mockStorage.createStagingUpload).toHaveBeenCalledWith(
+      expect.stringMatching(/^shop-1\/[A-Za-z0-9_-]+\.pdf$/),
+    );
+  });
+
+  it("rejects spoofed declared type and oversized direct uploads", async () => {
+    await expect(
+      publicService.createUploadSession("main-branch", {
+        fileName: "assignment.pdf",
+        contentType: "image/png",
+        sizeBytes: 2048,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_FILE_TYPE });
+
+    await expect(
+      publicService.createUploadSession("main-branch", {
+        fileName: "assignment.pdf",
+        contentType: "application/pdf",
+        sizeBytes: 26 * 1024 * 1024,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCode.FILE_TOO_LARGE });
+  });
+
+  it("finalizes a staged upload once, deletes staging, and is idempotent", async () => {
+    const session: any = await publicService.createUploadSession(
+      "main-branch",
+      {
+        fileName: "assignment.pdf",
+        contentType: "application/pdf",
+        sizeBytes: 2048,
+      },
+    );
+
+    const first = await publicService.finalizeUploadSession(
+      "main-branch",
+      session.sessionId,
+    );
+    const second = await publicService.finalizeUploadSession(
+      "main-branch",
+      session.sessionId,
+    );
+
+    expect(second.uploadId).toBe(first.uploadId);
+    expect(mockStorage.downloadStaging).toHaveBeenCalledTimes(1);
+    expect(mockStorage.deleteStaging).toHaveBeenCalledTimes(1);
+    expect(mockPendingUploads[session.sessionId].status).toBe("COMPLETED");
+  });
+
+  it("rejects cross-shop finalize and duplicate processing claims", async () => {
+    const session: any = await publicService.createUploadSession(
+      "main-branch",
+      {
+        fileName: "assignment.pdf",
+        contentType: "application/pdf",
+        sizeBytes: 2048,
+      },
+    );
+
+    await expect(
+      publicService.finalizeUploadSession("closed-shop", session.sessionId),
+    ).rejects.toMatchObject({ code: ErrorCode.UPLOAD_EXPIRED });
+
+    mockPendingUploads[session.sessionId].status = "PROCESSING";
+    await expect(
+      publicService.finalizeUploadSession("main-branch", session.sessionId),
+    ).rejects.toMatchObject({
+      code: ErrorCode.INVALID_STATE_TRANSITION,
+    });
+  });
+
+  it("falls back to multipart mode when direct staging is unavailable", async () => {
+    mockStorage.supportsDirectUpload = false;
+    await expect(
+      publicService.createUploadSession("main-branch", {
+        fileName: "assignment.pdf",
+        contentType: "application/pdf",
+        sizeBytes: 2048,
+      }),
+    ).resolves.toEqual({ mode: "multipart" });
   });
 
   it("allows customer to cancel a pending job", async () => {

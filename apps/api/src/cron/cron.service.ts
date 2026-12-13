@@ -19,6 +19,7 @@ export const FILE_CLEANUP_STATUSES = [
 @Injectable()
 export class CronService {
   private readonly logger = new Logger(CronService.name);
+  private maintenanceRunning = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -29,19 +30,116 @@ export class CronService {
 
   @Cron("*/10 * * * *") // Run every 10 minutes per PRD B6
   async runMaintenanceCron() {
-    this.logger.log("Starting 10-minute maintenance cron...");
-    const results = await Promise.allSettled([
-      this.expireOldPendingJobs(),
-      this.deleteOrphanUploads(),
-      this.handleStalePrintingJobs(),
-      this.cleanupExpiredFiles(),
-    ]);
-    for (const result of results) {
-      if (result.status === "rejected") {
-        this.logger.error("Maintenance cron task failed");
-      }
+    if (!isInternalCronEnabled(process.env)) {
+      return { skipped: true, reason: "internal-cron-disabled" };
     }
-    this.logger.log("Maintenance cron completed.");
+    return this.runMaintenanceNow();
+  }
+
+  /**
+   * Runs maintenance once. A process-local guard stops overlapping calls
+   * on one instance. A transaction-scoped Postgres advisory lock stops
+   * overlapping calls across autoscaled instances when the database
+   * supports it; the individual transitions are also atomic.
+   */
+  async runMaintenanceNow(): Promise<{
+    skipped: boolean;
+    reason?: string;
+    failures?: number;
+  }> {
+    if (this.maintenanceRunning) {
+      return { skipped: true, reason: "already-running" };
+    }
+    this.maintenanceRunning = true;
+    try {
+      const runTasks = async () => {
+        this.logger.log("Starting maintenance run...");
+        // Run sequentially: the advisory-lock transaction holds one pooled
+        // connection while tasks use the Prisma pool. Parallel tasks would
+        // needlessly exhaust a small serverless connection pool.
+        const tasks = [
+          () => this.expireOldPendingJobs(),
+          () => this.deleteOrphanUploads(),
+          () => this.cleanupPendingUploads(),
+          () => this.handleStalePrintingJobs(),
+          () => this.cleanupExpiredFiles(),
+        ];
+        let failures = 0;
+        for (const task of tasks) {
+          try {
+            await task();
+          } catch {
+            failures += 1;
+          }
+        }
+        if (failures > 0) {
+          this.logger.error(
+            `Maintenance run completed with ${failures} failed task(s)`,
+          );
+        } else {
+          this.logger.log("Maintenance run completed.");
+        }
+        return { skipped: false, failures };
+      };
+
+      const prismaAny = this.prisma as any;
+      if (typeof prismaAny.$transaction === "function") {
+        let lockAcquired = true;
+        const result = await prismaAny.$transaction(
+          async (tx: any) => {
+            if (typeof tx.$queryRawUnsafe === "function") {
+              const rows = await tx.$queryRawUnsafe(
+                "SELECT pg_try_advisory_xact_lock(hashtext($1)) AS locked",
+                "chhapai-maintenance",
+              );
+              lockAcquired = Boolean(rows?.[0]?.locked);
+              if (!lockAcquired) {
+                return { skipped: true, reason: "already-running" };
+              }
+            }
+            return runTasks();
+          },
+          { timeout: 120_000 },
+        );
+        return result;
+      }
+      return runTasks();
+    } finally {
+      this.maintenanceRunning = false;
+    }
+  }
+
+  /**
+   * Expires abandoned direct-upload sessions and removes staged originals.
+   * PROCESSING rows older than the session expiry are also reclaimed: a
+   * finalize request cannot legitimately outlive its 30 minute session.
+   */
+  async cleanupPendingUploads() {
+    const pendingUpload = (this.prisma as any).pendingUpload;
+    if (!pendingUpload?.findMany) return;
+    const now = new Date();
+    const stale = await pendingUpload.findMany({
+      where: {
+        status: { in: ["PENDING", "PROCESSING", "FAILED"] },
+        expiresAt: { lt: now },
+      },
+      select: { id: true, stagingKey: true, status: true },
+      take: 200,
+    });
+    for (const session of stale) {
+      const claimed = await pendingUpload.updateMany({
+        where: {
+          id: session.id,
+          status: session.status,
+          expiresAt: { lt: now },
+        },
+        data: { status: "EXPIRED" },
+      });
+      if (claimed.count === 0) continue;
+      await this.storage.deleteStaging?.(session.stagingKey).catch(() => {
+        this.logger.warn("Failed to delete expired staging object");
+      });
+    }
   }
 
   /**
@@ -239,4 +337,20 @@ export class CronService {
       }
     }
   }
+}
+
+
+/**
+ * Internal timers are right for an always-on host. On Vercel the container
+ * scales to zero, so scheduled HTTP invocation is the reliable trigger and
+ * the internal timer defaults off there. INTERNAL_CRON_ENABLED can force
+ * either behavior explicitly.
+ */
+export function isInternalCronEnabled(
+  env: Record<string, string | undefined>,
+): boolean {
+  const explicit = env.INTERNAL_CRON_ENABLED?.trim().toLowerCase();
+  if (explicit === "true") return true;
+  if (explicit === "false") return false;
+  return env.VERCEL?.trim() !== "1";
 }

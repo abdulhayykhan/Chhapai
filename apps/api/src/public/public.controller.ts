@@ -15,6 +15,8 @@ import { PublicService } from "./public.service.js";
 import {
   quoteRequestSchema,
   createJobSchema,
+  createUploadSessionSchema,
+  finalizeUploadSessionSchema,
   ErrorCode,
 } from "@chhapai/shared";
 import { AppException } from "../common/exceptions/app.exception.js";
@@ -43,6 +45,47 @@ export class PublicController {
     return this.publicService.handleUpload(slug, file);
   }
 
+  @Throttle({ default: { limit: 10, ttl: 3600000 } })
+  @Post("shops/:slug/upload-sessions")
+  @HttpCode(HttpStatus.OK)
+  async createUploadSession(
+    @Param("slug") slug: string,
+    @Body() body: any,
+  ) {
+    const parsed = createUploadSessionSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        parsed.error.issues[0]?.message || "Invalid upload metadata",
+        HttpStatus.BAD_REQUEST,
+        parsed.error.format(),
+      );
+    }
+    return this.publicService.createUploadSession(slug, parsed.data);
+  }
+
+  @Throttle({ default: { limit: 10, ttl: 3600000 } })
+  @Post("shops/:slug/upload-sessions/finalize")
+  @HttpCode(HttpStatus.OK)
+  async finalizeUploadSession(
+    @Param("slug") slug: string,
+    @Body() body: any,
+  ) {
+    const parsed = finalizeUploadSessionSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new AppException(
+        ErrorCode.VALIDATION_ERROR,
+        parsed.error.issues[0]?.message || "Invalid upload session",
+        HttpStatus.BAD_REQUEST,
+        parsed.error.format(),
+      );
+    }
+    return this.publicService.finalizeUploadSession(
+      slug,
+      parsed.data.sessionId,
+    );
+  }
+
   @Post("quote")
   @HttpCode(HttpStatus.OK)
   async getQuote(@Body() body: any) {
@@ -50,7 +93,7 @@ export class PublicController {
     if (!parsed.success) {
       throw new AppException(
         ErrorCode.VALIDATION_ERROR,
-        parsed.error.errors[0]?.message || "Invalid quote parameters",
+        parsed.error.issues[0]?.message || "Invalid quote parameters",
         HttpStatus.BAD_REQUEST,
         parsed.error.format(),
       );
@@ -66,7 +109,7 @@ export class PublicController {
     if (!parsed.success) {
       throw new AppException(
         ErrorCode.VALIDATION_ERROR,
-        parsed.error.errors[0]?.message || "Invalid job parameters",
+        parsed.error.issues[0]?.message || "Invalid job parameters",
         HttpStatus.BAD_REQUEST,
         parsed.error.format(),
       );

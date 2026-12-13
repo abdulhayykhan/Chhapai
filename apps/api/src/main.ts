@@ -54,8 +54,10 @@ async function bootstrap() {
     exclude: ["health"],
   });
 
-  const port = process.env.PORT || 3001;
-  await app.listen(port);
+  const port = Number(
+    process.env.PORT || (process.env.VERCEL === "1" ? 80 : 3001),
+  );
+  await app.listen(port, "0.0.0.0");
   logger.log(`Chhapai API server running on port ${port}`);
 }
 

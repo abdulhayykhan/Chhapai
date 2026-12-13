@@ -14,6 +14,13 @@ export interface StorageService {
   get(fileKey: string): Promise<Buffer>;
   delete(fileKey: string): Promise<void>;
   exists(fileKey: string): Promise<boolean>;
+  /** True when browsers can upload originals directly to private staging. */
+  readonly supportsDirectUpload: boolean;
+  createStagingUpload?(
+    stagingKey: string,
+  ): Promise<{ uploadUrl: string; expiresInSeconds: number }>;
+  downloadStaging?(stagingKey: string, maxBytes: number): Promise<Buffer>;
+  deleteStaging?(stagingKey: string): Promise<void>;
   /**
    * Local driver: absolute filesystem path.
    * Remote driver: the object key itself (there is no local path).
@@ -33,11 +40,13 @@ export interface SupabaseStorageConfig {
   supabaseUrl: string;
   serviceRoleKey: string;
   bucket: string;
+  stagingBucket: string;
 }
 
 export type StorageConfig = LocalStorageConfig | SupabaseStorageConfig;
 
 export const DEFAULT_SUPABASE_STORAGE_BUCKET = "chhapai-documents";
+export const DEFAULT_SUPABASE_STAGING_BUCKET = "chhapai-staging";
 
 const PLACEHOLDER_MARKERS = [
   "replace",
@@ -87,6 +96,7 @@ export function resolveStorageConfig(
   const supabaseUrl = clean(env.SUPABASE_URL);
   const serviceRoleKey = clean(env.SUPABASE_SERVICE_ROLE_KEY);
   const bucket = clean(env.SUPABASE_STORAGE_BUCKET);
+  const stagingBucket = clean(env.SUPABASE_STAGING_BUCKET);
   const hasAnySupabaseConfig = Boolean(supabaseUrl || serviceRoleKey);
 
   let driver: StorageDriver;
@@ -160,12 +170,23 @@ export function resolveStorageConfig(
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(resolvedBucket)) {
     throw new Error("SUPABASE_STORAGE_BUCKET contains invalid characters.");
   }
+  const resolvedStagingBucket =
+    stagingBucket || DEFAULT_SUPABASE_STAGING_BUCKET;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(resolvedStagingBucket)) {
+    throw new Error("SUPABASE_STAGING_BUCKET contains invalid characters.");
+  }
+  if (resolvedStagingBucket === resolvedBucket) {
+    throw new Error(
+      "SUPABASE_STAGING_BUCKET must differ from SUPABASE_STORAGE_BUCKET.",
+    );
+  }
 
   return {
     driver: "supabase",
     supabaseUrl: (supabaseUrl as string).replace(/\/+$/, ""),
     serviceRoleKey: serviceRoleKey as string,
     bucket: resolvedBucket,
+    stagingBucket: resolvedStagingBucket,
   };
 }
 
@@ -219,6 +240,7 @@ function storageError(
 
 @Injectable()
 export class LocalDiskStorageService implements StorageService {
+  readonly supportsDirectUpload = false;
   private readonly logger = new Logger(LocalDiskStorageService.name);
   private readonly storageDir: string;
 
@@ -312,16 +334,19 @@ export interface SupabaseStorageOptions extends SupabaseStorageConfig {
 
 /**
  * Private Supabase Storage bucket accessed over the Storage REST API with
- * the server-only service role key. Objects are never public: reads and
- * writes always go through this API process, and no signed or public URLs
- * are handed out.
+ * the server-only service role key. Objects are never public. Converted
+ * PDFs are only read through this API process. Originals may be written by
+ * a browser through a short-lived signed URL scoped to one generated
+ * staging key; the service role key itself is never handed out.
  */
 @Injectable()
 export class SupabaseStorageService implements StorageService {
+  readonly supportsDirectUpload = true;
   private readonly logger = new Logger(SupabaseStorageService.name);
   private readonly baseUrl: string;
   private readonly serviceRoleKey: string;
   private readonly bucket: string;
+  private readonly stagingBucket: string;
   private readonly fetchFn: FetchFn;
   private readonly timeoutMs: number;
 
@@ -329,6 +354,8 @@ export class SupabaseStorageService implements StorageService {
     this.baseUrl = options.supabaseUrl.replace(/\/+$/, "");
     this.serviceRoleKey = options.serviceRoleKey;
     this.bucket = options.bucket;
+    this.stagingBucket =
+      options.stagingBucket || DEFAULT_SUPABASE_STAGING_BUCKET;
     this.fetchFn = options.fetchFn ?? globalThis.fetch;
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
@@ -338,7 +365,11 @@ export class SupabaseStorageService implements StorageService {
     return assertSafeFileKey(fileKey);
   }
 
-  private objectUrl(fileKey: string, authenticated = false): string {
+  private objectUrl(
+    fileKey: string,
+    authenticated = false,
+    bucket = this.bucket,
+  ): string {
     const encodedKey = assertSafeFileKey(fileKey)
       .split("/")
       .map((segment) => encodeURIComponent(segment))
@@ -346,15 +377,20 @@ export class SupabaseStorageService implements StorageService {
     const prefix = authenticated
       ? "/storage/v1/object/authenticated"
       : "/storage/v1/object";
-    return `${this.baseUrl}${prefix}/${encodeURIComponent(this.bucket)}/${encodedKey}`;
+    return `${this.baseUrl}${prefix}/${encodeURIComponent(bucket)}/${encodedKey}`;
   }
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
-    return {
-      Authorization: `Bearer ${this.serviceRoleKey}`,
-      apikey: this.serviceRoleKey,
-      ...extra,
-    };
+    // New Supabase secret keys (sb_secret_...) are not JWTs and must be sent
+    // only as apikey. Legacy service-role JWTs use both headers.
+    const authHeaders: Record<string, string> =
+      this.serviceRoleKey.startsWith("sb_secret_")
+      ? { apikey: this.serviceRoleKey }
+      : {
+          Authorization: `Bearer ${this.serviceRoleKey}`,
+          apikey: this.serviceRoleKey,
+        };
+    return { ...authHeaders, ...extra };
   }
 
   private async request(
@@ -429,6 +465,127 @@ export class SupabaseStorageService implements StorageService {
       await this.failForStatus("get", response);
     }
     return Buffer.from(await response.arrayBuffer());
+  }
+
+  async createStagingUpload(
+    stagingKey: string,
+  ): Promise<{ uploadUrl: string; expiresInSeconds: number }> {
+    const encodedKey = assertSafeFileKey(stagingKey)
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/");
+    const signUrl = `${this.baseUrl}/storage/v1/object/upload/sign/${encodeURIComponent(this.stagingBucket)}/${encodedKey}`;
+    // Official REST form has no body. Replacement is not allowed, so do not
+    // send x-upsert at creation time or on the browser PUT.
+    const response = await this.request("createStagingUpload", signUrl, {
+      method: "POST",
+      headers: this.headers(),
+    });
+    if (!response.ok) {
+      await this.failForStatus("createStagingUpload", response);
+    }
+    let payload: any;
+    try {
+      payload = await response.json();
+    } catch {
+      throw storageError("createStagingUpload", HttpStatus.BAD_GATEWAY);
+    }
+    const signedValue =
+      typeof payload?.url === "string"
+        ? payload.url
+        : typeof payload?.signedUrl === "string"
+          ? payload.signedUrl
+          : typeof payload?.signedURL === "string"
+            ? payload.signedURL
+            : "";
+    let token =
+      typeof payload?.token === "string" ? payload.token.trim() : "";
+    if (!token && signedValue) {
+      try {
+        token =
+          new URL(signedValue, `${this.baseUrl}/storage/v1/`).searchParams.get(
+            "token",
+          ) || "";
+      } catch {
+        token = "";
+      }
+    }
+    if (!token) {
+      throw storageError("createStagingUpload", HttpStatus.BAD_GATEWAY);
+    }
+    // Build the PUT URL from the known bucket and generated key instead of
+    // trusting a returned path prefix. The token is a two-hour, one-object
+    // capability; the database session still expires after 30 minutes.
+    const uploadUrl = `${signUrl}?token=${encodeURIComponent(token)}`;
+    return { uploadUrl, expiresInSeconds: 2 * 60 * 60 };
+  }
+
+  async downloadStaging(
+    stagingKey: string,
+    maxBytes: number,
+  ): Promise<Buffer> {
+    const response = await this.request(
+      "downloadStaging",
+      this.objectUrl(stagingKey, true, this.stagingBucket),
+      { method: "GET", headers: this.headers() },
+    );
+    if (!response.ok) {
+      await this.failForStatus("downloadStaging", response);
+    }
+    const declaredLength = Number(response.headers.get("content-length"));
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new AppException(
+        ErrorCode.FILE_TOO_LARGE,
+        "Uploaded file exceeds the allowed size",
+        HttpStatus.PAYLOAD_TOO_LARGE,
+      );
+    }
+    if (!response.body) {
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.length > maxBytes) {
+        throw new AppException(
+          ErrorCode.FILE_TOO_LARGE,
+          "Uploaded file exceeds the allowed size",
+          HttpStatus.PAYLOAD_TOO_LARGE,
+        );
+      }
+      return buffer;
+    }
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new AppException(
+          ErrorCode.FILE_TOO_LARGE,
+          "Uploaded file exceeds the allowed size",
+          HttpStatus.PAYLOAD_TOO_LARGE,
+        );
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks, total);
+  }
+
+  async deleteStaging(stagingKey: string): Promise<void> {
+    const response = await this.request(
+      "deleteStaging",
+      this.objectUrl(stagingKey, false, this.stagingBucket),
+      { method: "DELETE", headers: this.headers() },
+    );
+    if (response.status === 404) {
+      await response.arrayBuffer().catch(() => undefined);
+      return;
+    }
+    if (!response.ok) {
+      await this.failForStatus("deleteStaging", response);
+    }
+    await response.arrayBuffer().catch(() => undefined);
   }
 
   async delete(fileKey: string): Promise<void> {
