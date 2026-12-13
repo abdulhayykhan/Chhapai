@@ -115,7 +115,7 @@ test.describe("Customer Mobile Printing Flow (M4 Acceptance)", () => {
     await nameInput.fill("Zubair Khan");
 
     // 6. Verify quote in bottom sticky bar
-    await expect(page.locator("text=Rs. 25")).toBeVisible();
+    await expect(page.getByText("Rs. 25", { exact: true }).last()).toBeVisible();
 
     // 7. Submit Job
     const submitButton = page.locator('button:has-text("Submit Karein")');
