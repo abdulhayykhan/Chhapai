@@ -326,7 +326,7 @@ least 32 characters, exact `CORS_ORIGINS`, `PUBLIC_WEB_URL`, and private
 Supabase Storage settings:
 
 ```env
-STORAGE_DRIVER=supabase
+CHHAPAI_STORAGE_DRIVER=supabase
 SUPABASE_URL=https://REPLACE_WITH_PROJECT_REF.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=REPLACE_WITH_SERVER_ONLY_SERVICE_ROLE_KEY
 SUPABASE_STORAGE_BUCKET=chhapai-documents
@@ -340,7 +340,7 @@ CONVERSION_MAX_QUEUE=1
 variables, browser code, desktop settings, Git, or chat. On Vercel Services,
 leave `NEXT_PUBLIC_API_URL` unset so web uses same-origin `/api/v1`; set it
 only for a separately hosted web app. Local disk storage is
-available only by explicitly setting `STORAGE_DRIVER=local` for development,
+available only by explicitly setting `CHHAPAI_STORAGE_DRIVER=local` for development,
 or by also setting `ALLOW_LOCAL_STORAGE_IN_PRODUCTION=true` for a deliberate
 single-instance deployment with a persistent volume.
 

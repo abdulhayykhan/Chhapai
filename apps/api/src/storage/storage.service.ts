@@ -70,7 +70,7 @@ function clean(value: string | undefined): string | undefined {
  * Resolves and validates storage configuration from environment values.
  *
  * Rules:
- * - STORAGE_DRIVER must be "supabase" or "local" when set.
+ * - CHHAPAI_STORAGE_DRIVER must be "supabase" or "local" when set.
  * - In production the driver must be chosen explicitly. Local disk in
  *   production additionally requires ALLOW_LOCAL_STORAGE_IN_PRODUCTION=true,
  *   because hosted deployments usually have an ephemeral filesystem.
@@ -87,10 +87,15 @@ export function resolveStorageConfig(
   env: Record<string, string | undefined>,
 ): StorageConfig {
   const isProduction = env.NODE_ENV?.trim() === "production";
-  const driverRaw = clean(env.STORAGE_DRIVER)?.toLowerCase();
+  // CHHAPAI_ prefix matters: plain STORAGE_DRIVER is read by Buildah during
+  // Vercel container builds and breaks them ("driver not supported"). The
+  // legacy name is still accepted for non-container deployments.
+  const driverRaw = clean(
+    env.CHHAPAI_STORAGE_DRIVER ?? env.STORAGE_DRIVER,
+  )?.toLowerCase();
 
   if (driverRaw && driverRaw !== "supabase" && driverRaw !== "local") {
-    throw new Error('STORAGE_DRIVER must be either "supabase" or "local".');
+    throw new Error('CHHAPAI_STORAGE_DRIVER must be either "supabase" or "local".');
   }
 
   const supabaseUrl = clean(env.SUPABASE_URL);
@@ -104,9 +109,9 @@ export function resolveStorageConfig(
     driver = driverRaw;
   } else if (isProduction) {
     throw new Error(
-      "STORAGE_DRIVER must be set in production. Use STORAGE_DRIVER=supabase " +
+      "CHHAPAI_STORAGE_DRIVER must be set in production. Use CHHAPAI_STORAGE_DRIVER=supabase " +
         "with SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, or explicitly opt " +
-        "into local disk with STORAGE_DRIVER=local and " +
+        "into local disk with CHHAPAI_STORAGE_DRIVER=local and " +
         "ALLOW_LOCAL_STORAGE_IN_PRODUCTION=true.",
     );
   } else if (hasAnySupabaseConfig) {
@@ -124,9 +129,9 @@ export function resolveStorageConfig(
       clean(env.ALLOW_LOCAL_STORAGE_IN_PRODUCTION)?.toLowerCase() !== "true"
     ) {
       throw new Error(
-        "STORAGE_DRIVER=local is not allowed in production unless " +
+        "CHHAPAI_STORAGE_DRIVER=local is not allowed in production unless " +
           "ALLOW_LOCAL_STORAGE_IN_PRODUCTION=true is set explicitly. " +
-          "Use STORAGE_DRIVER=supabase for hosted deployments.",
+          "Use CHHAPAI_STORAGE_DRIVER=supabase for hosted deployments.",
       );
     }
     return {

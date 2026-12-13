@@ -7,11 +7,11 @@ bucket in production; local disk is an explicit development fallback.
 
 | Variable                            | Meaning                                                                  |
 | ----------------------------------- | ------------------------------------------------------------------------ |
-| `STORAGE_DRIVER`                    | `supabase` or `local`. Required in production.                           |
+| `CHHAPAI_STORAGE_DRIVER`                    | `supabase` or `local`. Required in production.                           |
 | `SUPABASE_URL`                      | Supabase project URL, https in production.                               |
 | `SUPABASE_SERVICE_ROLE_KEY`         | Server-only service role key. Never expose it to web or desktop clients. |
 | `SUPABASE_STORAGE_BUCKET`           | Private bucket name, defaults to `chhapai-documents`.                    |
-| `STORAGE_PATH`                      | Local disk directory when `STORAGE_DRIVER=local`.                        |
+| `STORAGE_PATH`                      | Local disk directory when `CHHAPAI_STORAGE_DRIVER=local`.                        |
 | `ALLOW_LOCAL_STORAGE_IN_PRODUCTION` | Must be `true` to use local disk with `NODE_ENV=production`.             |
 
 The API refuses to start when the driver is unset in production, when

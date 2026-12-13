@@ -24,6 +24,7 @@ Project created and maintained by [Abdul Hayy Khan](https://abdulhayykhan.dev).
 
 ### Changed
 
+- Storage driver env var renamed to `CHHAPAI_STORAGE_DRIVER` because plain `STORAGE_DRIVER` is read by Buildah and breaks Vercel container builds. The legacy name is still accepted outside container builds.
 - Production documentation now treats the hosted API as the supported path and the embedded desktop API as a local fallback.
 - Vercel production web builds use same-origin `/api/v1` by default. `NEXT_PUBLIC_API_URL` is only for separately hosted web deployments.
 - Release workflow now runs verification before packaging and creates a GitHub Release only for pushed version tags.

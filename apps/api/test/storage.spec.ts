@@ -25,7 +25,7 @@ describe("resolveStorageConfig", () => {
 
   it("fails in production when the driver is unset", () => {
     expect(() => resolveStorageConfig({ NODE_ENV: "production" })).toThrow(
-      "STORAGE_DRIVER must be set in production",
+      "CHHAPAI_STORAGE_DRIVER must be set in production",
     );
   });
 
@@ -33,13 +33,13 @@ describe("resolveStorageConfig", () => {
     expect(() =>
       resolveStorageConfig({
         NODE_ENV: "production",
-        STORAGE_DRIVER: "local",
+        CHHAPAI_STORAGE_DRIVER: "local",
       }),
     ).toThrow("ALLOW_LOCAL_STORAGE_IN_PRODUCTION");
     expect(
       resolveStorageConfig({
         NODE_ENV: "production",
-        STORAGE_DRIVER: "local",
+        CHHAPAI_STORAGE_DRIVER: "local",
         ALLOW_LOCAL_STORAGE_IN_PRODUCTION: "true",
         STORAGE_PATH: "/data/files",
       }),
@@ -49,14 +49,14 @@ describe("resolveStorageConfig", () => {
   it("fails on partial Supabase configuration", () => {
     expect(() =>
       resolveStorageConfig({
-        STORAGE_DRIVER: "supabase",
+        CHHAPAI_STORAGE_DRIVER: "supabase",
         SUPABASE_URL: "https://project.supabase.co",
       }),
     ).toThrow("SUPABASE_SERVICE_ROLE_KEY");
     expect(() =>
       resolveStorageConfig({
         NODE_ENV: "production",
-        STORAGE_DRIVER: "supabase",
+        CHHAPAI_STORAGE_DRIVER: "supabase",
         SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
       }),
     ).toThrow("SUPABASE_URL");
@@ -71,7 +71,7 @@ describe("resolveStorageConfig", () => {
     expect(
       resolveStorageConfig({
         NODE_ENV: "production",
-        STORAGE_DRIVER: "supabase",
+        CHHAPAI_STORAGE_DRIVER: "supabase",
         SUPABASE_URL: "https://project.supabase.co/",
         SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
       }),
@@ -85,20 +85,20 @@ describe("resolveStorageConfig", () => {
   });
 
   it("rejects unknown drivers, non-https production URLs and placeholders", () => {
-    expect(() => resolveStorageConfig({ STORAGE_DRIVER: "s3" })).toThrow(
-      "STORAGE_DRIVER",
+    expect(() => resolveStorageConfig({ CHHAPAI_STORAGE_DRIVER: "s3" })).toThrow(
+      "CHHAPAI_STORAGE_DRIVER",
     );
     expect(() =>
       resolveStorageConfig({
         NODE_ENV: "production",
-        STORAGE_DRIVER: "supabase",
+        CHHAPAI_STORAGE_DRIVER: "supabase",
         SUPABASE_URL: "http://project.supabase.co",
         SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
       }),
     ).toThrow("https");
     expect(() =>
       resolveStorageConfig({
-        STORAGE_DRIVER: "supabase",
+        CHHAPAI_STORAGE_DRIVER: "supabase",
         SUPABASE_URL: "https://project.supabase.co",
         SUPABASE_SERVICE_ROLE_KEY: "REPLACE_WITH_KEY",
       }),
@@ -315,7 +315,7 @@ describe("LocalDiskStorageService", () => {
     expect(local).toBeInstanceOf(LocalDiskStorageService);
     const remote = createStorageService(
       {
-        STORAGE_DRIVER: "supabase",
+        CHHAPAI_STORAGE_DRIVER: "supabase",
         SUPABASE_URL: "https://project.supabase.co",
         SUPABASE_SERVICE_ROLE_KEY: SERVICE_KEY,
       },

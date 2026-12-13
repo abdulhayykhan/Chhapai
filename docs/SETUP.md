@@ -121,7 +121,7 @@ DATABASE_URL=REPLACE_WITH_POSTGRESQL_CONNECTION_STRING
 JWT_ACCESS_SECRET=REPLACE_WITH_AT_LEAST_32_RANDOM_CHARACTERS
 PUBLIC_WEB_URL=https://yourshop.pk
 CORS_ORIGINS=https://yourshop.pk,https://www.yourshop.pk
-STORAGE_DRIVER=supabase
+CHHAPAI_STORAGE_DRIVER=supabase
 SUPABASE_URL=https://REPLACE_WITH_PROJECT_REF.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=REPLACE_WITH_SERVER_ONLY_SERVICE_ROLE_KEY
 SUPABASE_STORAGE_BUCKET=chhapai-documents
@@ -135,7 +135,7 @@ For local development only, local disk storage can be selected explicitly:
 
 ```env
 NODE_ENV=development
-STORAGE_DRIVER=local
+CHHAPAI_STORAGE_DRIVER=local
 STORAGE_PATH=./data/files
 ALLOW_LOCAL_STORAGE_IN_PRODUCTION=false
 ```
@@ -232,7 +232,7 @@ For a single-instance VPS using the Compose persistent file volume instead of
 Supabase Storage, set all three values explicitly:
 
 ```env
-STORAGE_DRIVER=local
+CHHAPAI_STORAGE_DRIVER=local
 ALLOW_LOCAL_STORAGE_IN_PRODUCTION=true
 STORAGE_PATH=/data/files
 ```
