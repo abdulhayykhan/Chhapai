@@ -135,3 +135,19 @@ This document records all architectural decisions, especially where requirements
   7. Docker and Caddy remain a supported hosted deployment.
 - **Rationale:** This gives customer phones a reliable route, keeps server secrets off shop PCs, supports multiple counter terminals, and makes file retention and recovery explicit.
 - **Remaining external blockers:** Credential rotation, Git history purge, old installer withdrawal, Supabase bucket and hosting provisioning, domain configuration, deployment, and a real Windows printer pilot.
+
+
+---
+
+## Decision 012: Vercel Services Pilot With Direct Staging Uploads
+
+- **Date:** 2026-12-13
+- **Context:** Vercel Hobby request bodies are capped at 4.5 MB, containers scale to zero and autoscale, Socket.IO events may land on another instance, and Hobby schedules run at most every 15 minutes with jitter. Chhapai still needs LibreOffice, uploads up to 50 MB, and a public API for the Windows counter app.
+- **Decision:**
+  1. One Vercel project runs the Next.js web service and the NestJS container API through Vercel Services in `bom1`, with same-origin rewrites for `/api/*`, `/health`, and `/socket.io/*`.
+  2. Customer originals upload directly to a private `chhapai-staging` bucket through a one-object signed URL. A database-backed pending-upload session binds the generated staging key to one shop, expires after 30 minutes, and is claimed atomically at finalize. The API validates actual bytes, converts, stores the PDF in `chhapai-documents`, and deletes the staged original.
+  3. Multipart upload remains for local or non-Supabase storage mode. Web uses direct upload when the API reports it is supported and falls back only when the API returns multipart mode.
+  4. Maintenance runs through `POST /api/v1/internal/maintenance`, protected by a constant-time `CRON_SECRET` bearer check and a Postgres advisory lock. Internal Nest cron stays available for always-on hosts and is disabled on Vercel.
+  5. Desktop polling every 4 seconds merges with Socket.IO updates. Atomic job claiming remains the final protection against double printing.
+- **Rationale:** This keeps large originals off Vercel, preserves the hosted API security model, and makes queue delivery correct even when realtime events are missed.
+- **Remaining blockers:** Services and Schedules are beta. Hobby quota, cold-start, image-size, region, schedule-delivery, and large PDF download behavior must be verified on a preview deployment. Credential rotation, Git history cleanup, old installer withdrawal, staging bucket creation, migration, provisioning, and a real printer pilot also remain.

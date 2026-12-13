@@ -101,16 +101,20 @@ production topology keeps the API hosted and reachable over HTTPS:
 
 ```text
 Customer phone browser
-  -> Vercel or HTTPS web host (apps/web)
-  -> NEXT_PUBLIC_API_URL
-  -> Hosted NestJS API (apps/api)
+  -> Vercel Services web service (apps/web)
+  -> Same-origin /api/v1 rewrite
+  -> Vercel Services container API (apps/api + LibreOffice)
        -> PostgreSQL through Prisma
-       -> Private Supabase Storage bucket through a server-only key
+       -> Private Supabase staging and documents buckets
        -> LibreOffice and Sharp document conversion
-       -> Socket.IO admin events
+       -> Socket.IO admin events plus desktop polling fallback
   -> Windows desktop counter app (apps/desktop)
        -> Authenticated PDF download from the API
        -> SumatraPDF silent printing
+
+Customer originals do not pass through Vercel. The browser uploads directly
+to private Supabase staging with a one-object signed URL, then the API
+validates, converts, stores the final PDF, and deletes the staged original.
 ```
 
 The desktop app is configured with the hosted API URL on first run. It does not
@@ -212,17 +216,19 @@ Physical output is handled by a deterministic background worker:
 
 | Tier | Production choice | Responsibility |
 | :--- | :--- | :--- |
-| Customer web portal | Vercel or HTTPS web host | Mobile upload, quote, token, and status pages |
-| API | Hosted NestJS service or Docker on a VPS | Auth, conversion, jobs, Socket.IO, cron, storage access |
+| Customer web portal | Vercel Services Next.js service | Mobile upload, quote, token, and status pages |
+| API | Vercel Services container or Docker on a VPS | Auth, conversion, jobs, Socket.IO, scheduled maintenance, storage access |
 | Database | Supabase Postgres or PostgreSQL 16 | Shops, users, uploads metadata, jobs, audit events |
-| File storage | Private Supabase Storage bucket | Uploaded and converted PDFs |
+| File storage | Private Supabase staging and documents buckets | Short-lived originals and converted PDFs |
 | Counter app | Windows Electron app | Queue, preview, settings, reports, silent printing |
 
 The API host needs LibreOffice for Office conversion and outbound access to
-PostgreSQL and Supabase Storage. Free tiers may pause, throttle, or run out of
-quota, so a real shop should monitor health, storage, database connections,
-and conversion failures instead of assuming zero-cost hosting is always
-available.
+PostgreSQL and Supabase Storage. Vercel Services and Schedules are beta
+features. Hobby quotas, cold starts, scale-to-zero, and 15 minute schedule
+jitter make this a pilot topology, not a production guarantee. Free tiers may
+pause, throttle, or run out of quota, so a real shop should monitor health,
+storage, database connections, and conversion failures instead of assuming
+zero-cost hosting is always available.
 
 See [docs/SETUP.md](docs/SETUP.md) for exact Supabase bucket, environment,
 migration, seed, Vercel, Docker, desktop, and pilot checklist steps.
@@ -264,6 +270,7 @@ Chhapai/
 │   └── shared/                  # Shared Zod schemas, integer math, types, i18n
 ├── package.json                 # Monorepo root manifest
 ├── pnpm-workspace.yaml          # Monorepo workspace configuration
+├── vercel.json                  # Vercel Services, rewrites, region, schedule
 └── README.md                    # Technical documentation
 ```
 
@@ -323,10 +330,16 @@ STORAGE_DRIVER=supabase
 SUPABASE_URL=https://REPLACE_WITH_PROJECT_REF.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=REPLACE_WITH_SERVER_ONLY_SERVICE_ROLE_KEY
 SUPABASE_STORAGE_BUCKET=chhapai-documents
+SUPABASE_STAGING_BUCKET=chhapai-staging
+CRON_SECRET=REPLACE_WITH_AT_LEAST_32_RANDOM_CHARACTERS
+INTERNAL_CRON_ENABLED=false
+CONVERSION_MAX_QUEUE=1
 ```
 
 `SUPABASE_SERVICE_ROLE_KEY` is server-only. Never place it in Vercel public
-variables, browser code, desktop settings, Git, or chat. Local disk storage is
+variables, browser code, desktop settings, Git, or chat. On Vercel Services,
+leave `NEXT_PUBLIC_API_URL` unset so web uses same-origin `/api/v1`; set it
+only for a separately hosted web app. Local disk storage is
 available only by explicitly setting `STORAGE_DRIVER=local` for development,
 or by also setting `ALLOW_LOCAL_STORAGE_IN_PRODUCTION=true` for a deliberate
 single-instance deployment with a persistent volume.
@@ -416,6 +429,8 @@ created only for a pushed `v*` tag.
 | ADR 008    | Automated Testing        | Vitest suites cover shared logic, API services, and desktop state. Several suites use mocks, so real database, printer, and shop pilot verification remain required. |
 | ADR 009    | Hosted API Model         | Production uses a hosted NestJS API and private Supabase Storage. The embedded desktop API is a local fallback only.                                                   |
 | ADR 010    | Required Secrets         | Database, JWT, seed, and storage secrets are explicit, validated, and never defaulted in code or docs.                                                                          |
+| ADR 011    | Hosted API Model         | Hosted API and private object storage are the production path. Embedded desktop API is local fallback only.                                                                       |
+| ADR 012    | Vercel Pilot Topology    | Vercel Services runs web plus container API in Mumbai. Direct staging upload, protected schedules, and desktop polling handle platform limits.                                     |
 
 ---
 
@@ -426,11 +441,11 @@ Chhapai includes these security controls for retail walk-in environments:
 1. Required Secrets: The API refuses to start without `DATABASE_URL` and a random `JWT_ACCESS_SECRET` of at least 32 characters. There are no default JWT secrets or default admin passwords.
 2. Desktop Secret Handling: Hosted mode needs no database or storage secret on the shop PC. The embedded fallback reads `DATABASE_URL` from the environment and never writes secrets to a generated `.env` file. If `JWT_ACCESS_SECRET` is not supplied for that fallback, the desktop generates a per-install random secret and stores it encrypted with Electron `safeStorage`, which uses Windows DPAPI on Windows.
 3. Explicit CORS Allowlist: HTTP and Socket.IO CORS accept only origins listed in `CORS_ORIGINS`, plus the documented defaults when the variable is unset. Wildcard CORS is rejected.
-4. Upload and Rate Limits: Uploads have a hard 50 MB Multer limit before the file is fully loaded into memory, in addition to the shop-level file size and page limits. Login, upload, and job creation have route-specific throttles, while ordinary polling uses the default limit.
-5. Private Storage and Retention: Production PDFs live in a private Supabase Storage bucket accessed only by the API. A maintenance cron runs every 10 minutes and deletes finished job files after the shop retention period, which defaults to 60 minutes. Failed job files remain available for retry.
+4. Upload and Rate Limits: Direct uploads use a database-backed 30 minute session, one generated staging key, declared type and size checks, atomic finalize claim, and actual byte validation during conversion. Multipart fallback has a hard 50 MB Multer limit. Login, upload, and job creation have route-specific throttles, while ordinary polling uses the default limit.
+5. Private Storage and Retention: Originals use a private staging bucket and are deleted after finalize or expiry. Converted PDFs live in a separate private documents bucket accessed only by the API. Protected scheduled maintenance deletes finished job files after the shop retention period, which defaults to 60 minutes. Failed job files remain available for retry.
 6. No Customer Accounts: Anonymous walk-in customers do not have permanent database user records created; jobs are linked to temporary anonymous tokens.
 
-External blockers remain before a real deployment: rotate any previously exposed database credential, purge it from Git history, withdraw old installers, provision the hosted API and private bucket, configure domains and environment variables, and pass a real Windows printer pilot.
+External blockers remain before a real deployment: rotate any previously exposed database credential, purge it from Git history, withdraw old installers, create the private staging bucket, apply the pending-upload migration, provision Vercel environment variables and domains, verify the beta Services deployment, and pass a real Windows printer pilot.
 
 ---
 

@@ -1,69 +1,73 @@
-# Stage 1: Build
+# syntax=docker/dockerfile:1
+
+# Stage 1: build shared contracts and the NestJS API.
 FROM node:20-bookworm-slim AS builder
 
 WORKDIR /app
-
-# Install pnpm
 RUN npm install -g pnpm@12.21.0
 
-# Copy root workspace configs
+# Copy workspace manifests first for dependency layer caching. All workspace
+# manifests are present so the frozen lockfile resolves exactly as committed.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/shared/package.json ./packages/shared/package.json
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY apps/desktop/package.json ./apps/desktop/package.json
+RUN pnpm install --frozen-lockfile --filter @chhapai/api...
+
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
+RUN pnpm --filter @chhapai/shared build \
+  && pnpm --filter @chhapai/api prisma:generate \
+  && pnpm --filter @chhapai/api build
 
-# Install dependencies and build shared + api
-RUN pnpm install --frozen-lockfile
-RUN pnpm --filter @chhapai/shared build
-RUN pnpm --filter @chhapai/api prisma:generate
-RUN pnpm --filter @chhapai/api build
-
-# Stage 2: Production Runner
+# Stage 2: production runner with LibreOffice conversion support.
 FROM node:20-bookworm-slim AS runner
 
 WORKDIR /app
-
 ENV NODE_ENV=production
-ENV PORT=4000
 ENV STORAGE_PATH=/data/files
 ENV TZ=Asia/Karachi
 
-# Install LibreOffice headless, fonts, and required packages
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libreoffice-writer \
     libreoffice-calc \
     libreoffice-impress \
     fonts-noto \
-    fonts-noto-cjk \
     fonts-dejavu-core \
     curl \
     ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+    libcap2-bin \
+    && rm -rf /var/lib/apt/lists/* \
+  && npm install -g pnpm@12.21.0 \
+  && groupadd -r chhapai \
+  && useradd -r -g chhapai -m -d /home/chhapai chhapai \
+  && mkdir -p /data/files \
+  && chown -R chhapai:chhapai /data/files \
+  && setcap 'cap_net_bind_service=+ep' "$(command -v node)"
 
-# Install pnpm
-RUN npm install -g pnpm@12.21.0
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/shared/package.json ./packages/shared/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY apps/desktop/package.json ./apps/desktop/package.json
+COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
+COPY apps/api/package.json ./apps/api/package.json
+COPY --from=builder /app/apps/api/dist ./apps/api/dist
+COPY --from=builder /app/apps/api/prisma ./apps/api/prisma
 
-# Create non-root user and directories
-RUN groupadd -r chhapai && useradd -r -g chhapai -m -d /home/chhapai chhapai
-RUN mkdir -p /data/files && chown -R chhapai:chhapai /data/files
-
-# Copy files from builder
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/pnpm-lock.yaml ./pnpm-lock.yaml
-COPY --from=builder /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
-COPY --from=builder /app/packages/shared ./packages/shared
-COPY --from=builder /app/apps/api ./apps/api
-
-# Install production dependencies only
-RUN pnpm install --prod --frozen-lockfile
-RUN pnpm --filter @chhapai/api prisma:generate
-
-RUN chown -R chhapai:chhapai /app
+# Prisma CLI is a production dependency so the generated client can be
+# recreated for the runner platform and migrations can be run by an operator.
+RUN pnpm install --prod --frozen-lockfile --filter @chhapai/api... \
+  && pnpm --filter @chhapai/api prisma:generate \
+  && chown -R chhapai:chhapai /app
 
 USER chhapai
 
-EXPOSE 4000
+# Vercel containers receive traffic on PORT, defaulting to 80. Docker Compose
+# sets PORT=4000. The API bootstrap honors PORT in both cases.
+EXPOSE 80
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD curl -f http://localhost:4000/health || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD-SHELL curl -f "http://localhost:${PORT:-80}/health" || exit 1
 
 CMD ["node", "apps/api/dist/main.js"]

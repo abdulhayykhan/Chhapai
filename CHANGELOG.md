@@ -13,6 +13,9 @@ Project created and maintained by [Abdul Hayy Khan](https://abdulhayykhan.dev).
 ### Added
 
 - Hosted API production architecture with configurable customer web and desktop API URLs.
+- Vercel Services pilot configuration for Next.js web plus container API in `bom1`, with same-origin API, health, and Socket.IO rewrites.
+- Direct-to-Supabase private staging uploads with database-backed sessions, atomic finalize, and staged-original deletion.
+- Protected scheduled maintenance endpoint for Vercel Schedules and desktop job polling fallback with merge, dedupe, backoff, and auto-print protection.
 - Private Supabase Storage implementation for uploaded and converted PDFs, with local disk retained only as an explicit development or single-instance fallback.
 - A3 and Legal paper-size price multipliers in shared pricing, API settings, database schema, web quote flow, and desktop settings.
 - Desktop first-run hosted API configuration, job detail and event timeline loading, password change flow, and token refresh for socket, preview, and QR requests.
@@ -22,6 +25,7 @@ Project created and maintained by [Abdul Hayy Khan](https://abdulhayykhan.dev).
 ### Changed
 
 - Production documentation now treats the hosted API as the supported path and the embedded desktop API as a local fallback.
+- Vercel production web builds use same-origin `/api/v1` by default. `NEXT_PUBLIC_API_URL` is only for separately hosted web deployments.
 - Release workflow now runs verification before packaging and creates a GitHub Release only for pushed version tags.
 - Daily reports use Asia/Karachi day boundaries and exclude rejected, cancelled, and expired jobs from unpaid revenue.
 - Page ranges accept `5-5` and reject non-decimal forms.

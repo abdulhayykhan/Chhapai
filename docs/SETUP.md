@@ -9,16 +9,24 @@ real Windows printer pilot have passed.
 
 ## 1. Supported architecture
 
-Production uses four separate parts:
+The Vercel pilot uses one Vercel project with two Services:
 
-1. Customer web portal on Vercel or another HTTPS web host.
-2. Hosted NestJS API on a public HTTPS domain, for example
-   `https://api.yourshop.pk`.
-3. PostgreSQL database, for example Supabase Postgres.
-4. Private Supabase Storage bucket for uploaded and converted PDFs.
-5. Windows desktop counter app configured with the hosted API URL. The desktop
-   app receives jobs over HTTPS and Socket.IO, downloads the PDF through the
-   authenticated API, and prints through SumatraPDF.
+1. Customer web portal (`apps/web`, Next.js).
+2. Hosted NestJS API (`docker/Dockerfile.api`, container service with
+   LibreOffice), exposed on the same origin under `/api/v1`, `/health`, and
+   `/socket.io/`.
+3. PostgreSQL database, for example Supabase Postgres in Mumbai.
+4. Two private Supabase Storage buckets: `chhapai-staging` for short-lived
+   original uploads and `chhapai-documents` for converted PDFs.
+5. Windows desktop counter app configured with the public Vercel origin. The
+   desktop app receives jobs over HTTPS and Socket.IO, polls every 4 seconds
+   as a fallback, downloads the PDF through the authenticated API, and prints
+   through SumatraPDF.
+
+Customer originals upload directly from the browser to private staging with a
+signed Supabase URL. That bypasses the Vercel request-body limit. The API then
+finalizes the upload, validates and converts the actual bytes, stores the PDF
+in the documents bucket, and deletes the staged original.
 
 The desktop installer also contains an embedded API for local or single-PC
 fallback testing. That fallback requires `DATABASE_URL` in the environment and
@@ -40,7 +48,7 @@ Before provisioning a real shop:
   publishing a replacement release.
 - Delete old generated `.env` files from installed desktop copies.
 - Generate a unique `JWT_ACCESS_SECRET` of at least 32 random characters.
-- Create the Supabase Storage bucket as private. Do not make it public.
+- Create both Supabase Storage buckets as private. Do not make them public.
 - Keep `SUPABASE_SERVICE_ROLE_KEY` only on the API server. It must never be
   placed in Vercel public variables, browser code, desktop settings, Git, or
   chat.
@@ -57,26 +65,54 @@ Before provisioning a real shop:
 2. Rotate the database password if the project was used by an older Chhapai
    build.
 3. Copy the pooled PostgreSQL connection string from the Supabase dashboard
-   into the API host secret manager as `DATABASE_URL`.
+   into the API host secret manager as `DATABASE_URL`. For Vercel, use the
+   transaction pooler with Prisma parameters such as
+   `?pgbouncer=true&connection_limit=5&pool_timeout=20`. Do not use
+   `connection_limit=1`: scheduled maintenance holds an advisory-lock
+   transaction while its cleanup tasks use the pool. Use a direct connection
+   from a trusted operator machine for migrations.
 4. Do not paste the connection string into chat or commit it to Git.
 
-### Private storage bucket
+### Private storage buckets
 
-1. Open Supabase Storage.
-2. Create a bucket named `chhapai-documents`.
-3. Keep the bucket private.
-4. Set the bucket file size limit to at least 50 MB if the plan allows it.
-5. Copy the project URL into the API environment as `SUPABASE_URL`.
-6. Copy the service role key into the API host secret manager as
-   `SUPABASE_SERVICE_ROLE_KEY`.
-7. Set `SUPABASE_STORAGE_BUCKET=chhapai-documents`.
+Create both buckets in Supabase Storage:
 
-The API accesses objects with the service role key. Customers and desktop
-users never receive direct bucket credentials or public object URLs.
+1. `chhapai-documents`: private, 50 MiB file size limit,
+   `application/pdf` only. This holds converted PDFs.
+2. `chhapai-staging`: private, 50 MiB file size limit. Allow these MIME
+   types for originals:
+   `application/pdf`, `application/msword`,
+   `application/vnd.openxmlformats-officedocument.wordprocessingml.document`,
+   `application/vnd.ms-excel`,
+   `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`,
+   `application/vnd.ms-powerpoint`,
+   `application/vnd.openxmlformats-officedocument.presentationml.presentation`,
+   `image/jpeg`, and `image/png`.
+3. Some browsers report Office files as `application/octet-stream`. If pilot
+   devices do that, the staging bucket must also allow
+   `application/octet-stream`, or those uploads fail before finalize. This is
+   safe only because finalize still validates the actual file signature,
+   Office package structure, size, and page count before conversion.
+4. Copy the project URL into the API environment as `SUPABASE_URL`.
+5. Copy the server-only secret key or legacy service role key into the API
+   host secret manager as `SUPABASE_SERVICE_ROLE_KEY`.
+6. Set `SUPABASE_STORAGE_BUCKET=chhapai-documents` and
+   `SUPABASE_STAGING_BUCKET=chhapai-staging`.
+
+Customers receive only a signed upload URL for one generated staging object.
+They never receive the service key, staging key, or a public object URL. The
+database upload session expires after 30 minutes even though a Supabase signed
+upload URL itself can remain valid for 2 hours. Expired staged originals are
+deleted by scheduled maintenance.
 
 ## 4. API environment
 
-Set these values on the hosted API only:
+Set these values on the hosted API only. On Vercel Services they live in the
+one project environment store, so keep every secret server-only and never add
+a `NEXT_PUBLIC_` prefix to them. Do not set `PORT` on Vercel unless the
+container port is deliberately overridden in project settings; the API uses
+`PORT` when present and defaults to 80 on Vercel. Docker Compose sets
+`PORT=4000` and normally keeps `INTERNAL_CRON_ENABLED=true`:
 
 ```env
 NODE_ENV=production
@@ -204,32 +240,79 @@ STORAGE_PATH=/data/files
 That mode is not suitable for multiple API instances or multiple shop PCs
 sharing one queue.
 
-## 8. Customer web deployment on Vercel
+## 8. Vercel Services deployment
 
-Set only this public value in Vercel:
+The root `vercel.json` defines:
 
-```env
-NEXT_PUBLIC_API_URL=https://api.yourshop.pk/api/v1
+- `web`: Next.js service rooted at `apps/web`.
+- `api`: container service rooted at the repository root, built from
+  `docker/Dockerfile.api` so the pnpm workspace and shared package are in the
+  Docker context.
+- Region `bom1` (Mumbai), close to Supabase `ap-south-1` and Karachi.
+- Public rewrites for `/api`, `/api/*`, `/health`, and `/socket.io/*` to the
+  API service. All other paths go to web.
+- A Vercel Schedule named `chhapai-maintenance` every 15 minutes in
+  `Asia/Karachi`, calling `POST /api/v1/internal/maintenance`.
+
+Before the first deployment:
+
+1. Apply all Prisma migrations, including the pending-upload migration, from
+   a trusted operator machine with a direct database connection.
+2. Create both private buckets from section 3.
+3. Set the API environment values from section 4 in the Vercel project.
+   `CRON_SECRET` must be at least 32 random characters. Vercel sends it as
+   `Authorization: Bearer <CRON_SECRET>` for the schedule path target.
+4. Leave `NEXT_PUBLIC_API_URL` unset for the Services deployment. Production
+   web code then uses same-origin `/api/v1`. Set `NEXT_PUBLIC_API_URL` only
+   when web is deployed separately from the API.
+5. Set `PUBLIC_WEB_URL` and `CORS_ORIGINS` to the exact production origin.
+   Add preview origins deliberately if preview testing needs browser API
+   access; do not use a wildcard.
+6. Keep `INTERNAL_CRON_ENABLED=false` on Vercel. The API also disables its
+   internal cron automatically when `VERCEL=1`, so cleanup runs through the
+   protected schedule endpoint instead of once per autoscaled instance.
+
+After deployment, verify:
+
+```bash
+curl -f https://yourshop.pk/health
+curl -f https://yourshop.pk/api/v1/public/shops/main-branch
 ```
 
-Do not add `DATABASE_URL`, `JWT_ACCESS_SECRET`, or
-`SUPABASE_SERVICE_ROLE_KEY` to Vercel. Production Vercel builds fail if
-`NEXT_PUBLIC_API_URL` is missing.
+Then open `https://yourshop.pk/s/main-branch` on a real phone and test an
+upload larger than 4.5 MB. It should go directly to Supabase staging, finalize
+through the API, and leave no staged original behind.
 
-After deployment, open the shop URL directly:
+### Hobby limits and beta status
 
-```text
-https://yourshop.pk/s/main-branch
-```
+Vercel Services and Schedules are beta features. Hobby is suitable for a pilot,
+not a production guarantee:
 
-The QR poster generated by the desktop app uses `PUBLIC_WEB_URL` from the API
-environment plus the shop slug.
+- One region, 2 GB maximum memory, and 300 second maximum duration.
+- Request and response bodies are capped at 4.5 MB unless streamed. Direct
+  staging upload avoids the request cap for customer originals. Large PDF
+  preview or print downloads through the API still need preview-deployment
+  verification.
+- Included Active CPU, provisioned memory, invocation, transfer, and schedule
+  quotas can stop or delay work when exhausted. There is no card on file, so
+  quota exhaustion must be treated as downtime, not automatic paid scaling.
+- Containers scale to zero after idle time, so the first request can cold
+  start. Socket.IO events can land on a different API instance from the
+  desktop connection, which is why desktop polling every 4 seconds is part of
+  the design rather than an optional extra.
+- Hobby schedules run at most every 15 minutes with a 15 minute jitter window.
+  Cleanup can therefore be delayed. Upload sessions and job expiry remain
+  enforced at request time where the API checks them.
+- Confirm on a preview deployment that both services run in `bom1`, the
+  schedule reaches the container through the rewrite with the bearer secret,
+  and the container image size is accepted.
 
 ## 9. Windows desktop counter setup
 
 1. Install the current Chhapai desktop build.
-2. On first run, enter the hosted API URL, for example
-   `https://api.yourshop.pk`. The app normalizes it to `/api/v1`.
+2. On first run, enter the public hosted origin, for example
+   `https://yourshop.pk` for Vercel Services or `https://api.yourshop.pk` for
+   a separate API host. The app normalizes it to `/api/v1`.
 3. Sign in with the seeded owner account.
 4. Change the owner password after first login.
 5. Open Settings and select the black-and-white and color printers.
@@ -295,9 +378,16 @@ Do not open the shop flow to real customers until every item passes:
 
 - [ ] Exposed database password rotated and old value no longer works.
 - [ ] Git history purged and old installer withdrawn or replaced.
-- [ ] Private Supabase bucket exists and is not public.
+- [ ] Both private Supabase buckets exist, are not public, and have the
+      correct 50 MiB and MIME limits.
+- [ ] Pending-upload migration is applied before direct upload is enabled.
 - [ ] API health returns 200 and public shop lookup succeeds over HTTPS.
-- [ ] Vercel production build uses the hosted `NEXT_PUBLIC_API_URL`.
+- [ ] Vercel Services preview runs in `bom1`, health and shop lookup pass,
+      and a file larger than 4.5 MB uploads through staging and finalizes.
+- [ ] Scheduled maintenance rejects a missing or wrong `CRON_SECRET` and
+      runs cleanup with the correct secret.
+- [ ] Desktop polling discovers a new job when a Socket.IO event is missed,
+      and auto-print cannot double-claim from polling plus socket delivery.
 - [ ] Desktop login works with the hosted API URL after app restart.
 - [ ] QR poster opens the correct shop slug on a real phone.
 - [ ] PDF, DOCX, XLSX, PPTX, JPG, and PNG uploads convert and quote correctly.
@@ -325,7 +415,8 @@ need operator-approved access to:
 - Supabase dashboard or a secure connect flow for database password rotation,
   private bucket creation, and server-only key provisioning.
 - API hosting provider for environment variables, domain, logs, and deployment.
-- Vercel project for `NEXT_PUBLIC_API_URL` and production deployment.
+- Vercel project for Services environment variables, schedule verification,
+  preview deployment, and production deployment.
 - DNS provider for web and API domains.
 - A Windows PC with the real shop printers for final pilot testing.
 
