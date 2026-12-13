@@ -30,7 +30,32 @@ test.describe("Customer Mobile Printing Flow (M4 Acceptance)", () => {
     });
 
     await page.route(
-      "**/api/v1/public/shops/main-branch/uploads",
+      "**/api/v1/public/shops/main-branch/upload-sessions",
+      async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            mode: "direct",
+            sessionId: "00000000-0000-4000-8000-000000000001",
+            uploadUrl: "https://storage.example.test/staging/assignment.pdf?token=signed",
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/pdf",
+            },
+            expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+          }),
+        });
+      },
+    );
+
+    await page.route("https://storage.example.test/**", async (route) => {
+      expect(route.request().method()).toBe("PUT");
+      await route.fulfill({ status: 200, body: "{}" });
+    });
+
+    await page.route(
+      "**/api/v1/public/shops/main-branch/upload-sessions/finalize",
       async (route) => {
         await route.fulfill({
           status: 200,

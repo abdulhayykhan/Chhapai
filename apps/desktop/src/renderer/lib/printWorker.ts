@@ -6,6 +6,7 @@ class PrintWorkerService {
   private queue: string[] = [];
   private isProcessing = false;
   private shop: Shop | null = null;
+  private autoPrintAttempts = new Set<string>();
 
   setShop(shop: Shop) {
     this.shop = shop;
@@ -25,6 +26,10 @@ class PrintWorkerService {
 
   // Handle auto-print trigger on approval
   handleJobApproved(job: PrintJobDto) {
+    if (job.status !== "APPROVED") return;
+    const attemptKey = `${job.id}:${job.updatedAt}`;
+    if (this.autoPrintAttempts.has(attemptKey)) return;
+    this.autoPrintAttempts.add(attemptKey);
     if (this.shop?.autoPrint) {
       console.log(
         `[PrintWorker] Auto-print triggered for job ${formatTokenLabel(job.tokenLabel)} (${job.id})`,

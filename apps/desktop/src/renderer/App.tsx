@@ -5,6 +5,11 @@ import { adminSocket } from "./lib/socket";
 import { storage } from "./lib/storage";
 import { triggerDesktopAlert } from "./lib/sound";
 import { printWorker } from "./lib/printWorker";
+import {
+  JobPoller,
+  findNewPendingJobs,
+  mergePolledJobs,
+} from "./lib/jobPolling";
 import { Header } from "./components/Header";
 import { OfflineBanner } from "./components/OfflineBanner";
 import { QueuePane } from "./components/QueuePane";
@@ -33,6 +38,25 @@ export const App: React.FC = () => {
   const [jobs, setJobs] = useState<PrintJobDto[]>([]);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<QueueTab>("pending");
+  const jobsRef = useRef<PrintJobDto[]>([]);
+  const soundEnabledRef = useRef(soundEnabled);
+  useEffect(() => {
+    jobsRef.current = jobs;
+  }, [jobs]);
+  const replaceJobs = useCallback(
+    (updater: PrintJobDto[] | ((prev: PrintJobDto[]) => PrintJobDto[])) => {
+      const next =
+        typeof updater === "function"
+          ? (updater as (prev: PrintJobDto[]) => PrintJobDto[])(jobsRef.current)
+          : updater;
+      jobsRef.current = next;
+      setJobs(next);
+    },
+    [],
+  );
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
 
   // Modals state
   const [rejectingJob, setRejectingJob] = useState<PrintJobDto | null>(null);
@@ -83,7 +107,8 @@ export const App: React.FC = () => {
       ]);
       setShop(shopData);
       printWorker.setShop(shopData);
-      setJobs(jobsRes.data);
+      replaceJobs((prev) => mergePolledJobs(prev, jobsRes.data));
+      jobsRes.data.forEach((job) => printWorker.handleJobApproved(job));
 
       if (jobsRes.data.length > 0) {
         setActiveJobId(jobsRes.data[0].id);
@@ -91,7 +116,7 @@ export const App: React.FC = () => {
     } catch (err) {
       console.error("Failed to load shop or jobs:", err);
     }
-  }, []);
+  }, [replaceJobs]);
 
   // 3. Socket event setup
   useEffect(() => {
@@ -108,7 +133,7 @@ export const App: React.FC = () => {
       // instead of reconnecting forever with a stale token.
       setCurrentUser(null);
       setShop(null);
-      setJobs([]);
+      replaceJobs([]);
       setActiveJobId(null);
       setIsConnected(false);
     });
@@ -119,7 +144,7 @@ export const App: React.FC = () => {
     });
 
     const unsubCreated = adminSocket.onJobCreated((newJob) => {
-      setJobs((prev) => {
+      replaceJobs((prev) => {
         if (prev.some((j) => j.id === newJob.id)) return prev;
         return [newJob, ...prev];
       });
@@ -127,15 +152,35 @@ export const App: React.FC = () => {
     });
 
     const unsubUpdated = adminSocket.onJobUpdated((updatedJob) => {
-      setJobs((prev) =>
-        prev.map((j) => (j.id === updatedJob.id ? { ...j, ...updatedJob } : j)),
+      replaceJobs((prev) =>
+        prev.map((j) =>
+          j.id === updatedJob.id
+            ? {
+                ...j,
+                ...updatedJob,
+                events:
+                  updatedJob.events && updatedJob.events.length > 0
+                    ? updatedJob.events
+                    : j.events,
+              }
+            : j,
+        ),
       );
     });
 
     const unsubApproved = adminSocket.onJobApproved((approvedJob) => {
-      setJobs((prev) =>
+      replaceJobs((prev) =>
         prev.map((j) =>
-          j.id === approvedJob.id ? { ...j, ...approvedJob } : j,
+          j.id === approvedJob.id
+            ? {
+                ...j,
+                ...approvedJob,
+                events:
+                  approvedJob.events && approvedJob.events.length > 0
+                    ? approvedJob.events
+                    : j.events,
+              }
+            : j,
         ),
       );
       printWorker.handleJobApproved(approvedJob);
@@ -150,7 +195,57 @@ export const App: React.FC = () => {
       unsubApproved();
       adminSocket.disconnect();
     };
-  }, [currentUser, soundEnabled, loadShopAndJobs]);
+  }, [currentUser, soundEnabled, loadShopAndJobs, replaceJobs]);
+
+
+  // 3b. Polling fallback. Hosted APIs can autoscale across instances, so
+  // a Socket.IO event is a fast path rather than the only delivery path.
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const poller = new JobPoller({
+      fetchJobs: async () => {
+        const result = await adminApi.getJobs({ pageSize: 100 });
+        return result.data;
+      },
+      onJobs: (incoming) => {
+        const previous = jobsRef.current;
+        const newPending = findNewPendingJobs(previous, incoming);
+        const merged = mergePolledJobs(previous, incoming);
+        replaceJobs(merged);
+        setIsConnected(true);
+        newPending.forEach((job) =>
+          triggerDesktopAlert(
+            job.tokenLabel,
+            job.customerName,
+            soundEnabledRef.current,
+          ),
+        );
+        incoming.forEach((job) => printWorker.handleJobApproved(job));
+      },
+      onError: () => {
+        // Keep the last known queue visible. The poller backs off and
+        // socket reconnect handling remains responsible for auth failures.
+        setIsConnected(false);
+      },
+      isOnline: () =>
+        typeof navigator === "undefined" || navigator.onLine !== false,
+      isVisible: () =>
+        typeof document === "undefined" || document.visibilityState !== "hidden",
+    });
+
+    const refresh = () => poller.refreshNow();
+    poller.start();
+    window.addEventListener("online", refresh);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      poller.stop();
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [currentUser, replaceJobs]);
 
   // Selected job
   const activeJob = useMemo(() => {
@@ -177,7 +272,7 @@ export const App: React.FC = () => {
           detail.id,
           `${detail.id}:${detail.updatedAt}`,
         );
-        setJobs((prev) =>
+        replaceJobs((prev) =>
           prev.map((j) => (j.id === detail.id ? { ...j, ...detail } : j)),
         );
       })
@@ -188,7 +283,7 @@ export const App: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [currentUser, activeJobId, activeJobUpdatedAt]);
+  }, [currentUser, activeJobId, activeJobUpdatedAt, replaceJobs]);
 
   // Filtered jobs for keyboard navigation
   const visibleJobs = useMemo(() => {
