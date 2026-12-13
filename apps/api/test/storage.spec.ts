@@ -134,6 +134,7 @@ describe("SupabaseStorageService (mocked fetch)", () => {
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toBe(`Bearer ${SERVICE_KEY}`);
     expect(init.headers.apikey).toBe(SERVICE_KEY);
+    expect(init.headers["Content-Type"]).toBe("application/pdf");
     expect(init.headers["x-upsert"]).toBe("false");
     expect(service.getFilePath(result.fileKey)).toBe(result.fileKey);
   });

@@ -406,7 +406,9 @@ export class SupabaseStorageService implements StorageService {
     const response = await this.request("save", this.objectUrl(fileKey), {
       method: "POST",
       headers: this.headers({
-        "Content-Type": "application/octet-stream",
+        "Content-Type": fileKey.endsWith(".pdf")
+          ? "application/pdf"
+          : "application/octet-stream",
         "x-upsert": "false",
       }),
       body: new Uint8Array(buffer),
