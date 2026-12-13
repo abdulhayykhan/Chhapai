@@ -4,6 +4,15 @@
 FROM node:20-bookworm-slim AS builder
 
 WORKDIR /app
+# argon2 has no prebuild for this platform and compiles via node-gyp, which
+# needs Python, make, and g++. OpenSSL lets Prisma detect its engine target.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
+    make \
+    g++ \
+    openssl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 RUN npm install -g pnpm@12.21.0
 
 # Copy workspace manifests first for dependency layer caching. All workspace
@@ -35,6 +44,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libreoffice-impress \
     fonts-noto \
     fonts-dejavu-core \
+    python3 \
+    make \
+    g++ \
+    openssl \
     curl \
     ca-certificates \
     libcap2-bin \
